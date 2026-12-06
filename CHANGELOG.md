@@ -4,6 +4,13 @@
 
 ---
 
+## [v1.5.1] - 2026-12-06 — 适配 Steam 更新 `CL-15522`
+- **全量 RVA 与内联挂钩重定位**：针对 `DEAD SECTOR Demo` Steam 更新 `++Milo+milo_main-CL-15522`（`152,947,712 B`），重定位 `GNames`（`0x8A7A3D0`）、`GObjects`（`0x8B48820`）、`GWorld`（`0x8CD60A8`）、`ProcessEvent`（`0x129A3B0`）、`CheatShippingFlag`（`0x8D1CCC4`）、`GIgnoreAbilitySystemCooldowns`（`0x8D00660`）及全部 34 项原生函数 RVA，7 组内联挂钩入口字节与 `stealLen` 校验全部通过。
+- **结构体偏移全量适配**：
+  - 适配 `AActor` 在 `+0x1C0` 后增长 `+0x10` 导致的全部派生类偏移后移（`APlayerController`、`APawn`、`ZCharacter`、`ZPlayerState`、`ZGameState`、`ZEnemy (0x8DB0)`、8 类 Boss、`ZWallBuy`、`ZGunDrop`、`ZSupplyCrate`、`ZBlackMarket`、`ZLootCache`、`ZAirCrate`）；
+  - 适配 `ZWeaponDef` 新增 `DeadTimeReloadScale (+0x1F0)` 导致的 `Price (+0x1F4)` 与 `bTool (+0x210)` 后移，同步上调 `CanRead` 边界校验长度；
+  - 将 `ZAirCrate` 召唤前初始化字段收口为命名偏移常量 `kAirCrateSiteIdx (0x2C8)` 与 `kAirCrateSiteSub (0x2CC)`。
+
 ## [v1.5] - 2026-12-06 — 物理弹道提前量预判 & 125Hz 高速追踪
 - **物理弹道拦截解算（`PredictInterceptPoint`）**：实锤 `MothBallisticsSubsystem` 真实飞行速度（`MuzzleVelocity * FlightScale * 100 cm/s`）、空气阻力（`VelocityRetainedAt100m`）、同步窗口（`SyncWindowSeconds`）与重力下坠（`980 cm/s²`）；直调原生 `GetWeaponAmmoDef (0x59A7710)` 自动匹配当前武器，并支持抛射武器（`ZProjectileSpec`）与光束武器。
 - **全目标 3D 实时速度**：`ZEnemy` 直读 `ZCrowdMovement::Velocity (+0xE0)`，Boss 与特殊单位自动启用 QPC 平滑差分速度追踪。

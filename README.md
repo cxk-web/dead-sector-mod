@@ -1,6 +1,6 @@
 # DeadSectorMod (UE5)
 
-专为 **DEAD SECTOR Demo**（Unreal Engine 5, `DeadSectorDemo-Win64-Shipping.exe`, `CL-15448`）开发的轻量级原生 C++17 模组与叠加层工具，提供独立三套 ESP、物理弹道提前量预判自瞄/子弹追踪、战地升级、全枪械库、技能无冷却、手雷无限与空投补给召唤等功能。
+专为 **DEAD SECTOR Demo**（Unreal Engine 5, `DeadSectorDemo-Win64-Shipping.exe`, `CL-15522`）开发的轻量级原生 C++17 模组与叠加层工具，提供独立三套 ESP、物理弹道提前量预判自瞄/子弹追踪、战地升级、全枪械库、技能无冷却、手雷无限与空投补给召唤等功能。
 
 > 最新成品单文件启动器可在右侧 **Releases** 下载（内置自释放与热重载机制，无需重启游戏即可覆盖更新）。
 
@@ -46,7 +46,7 @@
 ```text
 ├── src/
 │   ├── ue5/
-│   │   ├── deadsector_offsets.h   # CL-15448 实测 RVA / 字段偏移 / VTable 偏移
+│   │   ├── deadsector_offsets.h   # CL-15522 实测 RVA / 字段偏移 / VTable 偏移
 │   │   └── ue5_core.h             # SEH 安全读写、GObjects/FName 反射、W2S 投影与内联挂钩
 │   ├── mod/
 │   │   ├── config.h               # 配置结构与 INI 持久化
