@@ -299,17 +299,25 @@ inline void CallProcessEvent(uintptr_t obj, uintptr_t fn, void* params) {
     pe((void*)obj, (void*)fn, params);
 }
 
-// ---- Pure C++ UE5 Camera Projection (Seqlock lock-free snapshot) ----
+// ---- Pure C++ UE5 Camera Projection (Seqlock lock-free snapshot + auto-calibrated aspect) ----
+struct Vec2 { double x = 0, y = 0; };
+
 struct CamView {
     Vec3 loc;
     Vec3 forward; // X axis
     Vec3 right;   // Y axis
     Vec3 up;      // Z axis
     double tanHalfFov = 1.0;
+    double aspectCorrX = 1.0; // Auto-calibrated against UGameplayStatics::ProjectWorldToScreen (handles 16:10 / 21:9 / MaintainYFOV!)
+    double aspectCorrY = 1.0;
     int screenW = 1920;
     int screenH = 1080;
     bool valid = false;
 };
+
+// Auto-calibrated projection correction factors (updated on Game Thread via native ProjectWorldToScreen)
+inline std::atomic<double> g_projCorrX{1.0};
+inline std::atomic<double> g_projCorrY{1.0};
 
 struct SeqCam {
     std::atomic<uint32_t> seq{0};
@@ -349,6 +357,8 @@ inline CamView BuildCamView(const Vec3& loc, const Rotator& rot, float fovDeg, i
     c.up      = { -(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp };
     if (fovDeg < 10.f || fovDeg > 170.f) fovDeg = 90.f;
     c.tanHalfFov = std::tan((double)fovDeg * 0.5 * kDeg2Rad);
+    c.aspectCorrX = g_projCorrX.load(std::memory_order_relaxed);
+    c.aspectCorrY = g_projCorrY.load(std::memory_order_relaxed);
     c.valid = (sw > 0 && sh > 0);
     return c;
 }
@@ -363,10 +373,57 @@ inline bool ProjectW2S(const CamView& c, const Vec3& world, float& sx, float& sy
     if (tz < 1.0) return false;
     double halfW = c.screenW * 0.5;
     double halfH = c.screenH * 0.5;
-    double scale = halfW / (tz * c.tanHalfFov);
-    sx = (float)(halfW + tx * scale);
-    sy = (float)(halfH - ty * scale);
+    double baseScale = halfW / (tz * c.tanHalfFov);
+    sx = (float)(halfW + tx * baseScale * c.aspectCorrX);
+    sy = (float)(halfH - ty * baseScale * c.aspectCorrY);
     return true;
+}
+
+// Convert a unit world direction vector into UE5 FQuat such that Rotate(q, (1,0,0)) == dir
+inline Quat DirToQuat(const Vec3& dir) {
+    Vec3 d = dir.Normalized();
+    double zc = d.z < -1.0 ? -1.0 : (d.z > 1.0 ? 1.0 : d.z);
+    double pitch = std::asin(zc);
+    double yaw   = std::atan2(d.y, d.x);
+    double cy = std::cos(yaw * 0.5),   sy = std::sin(yaw * 0.5);
+    double cp = std::cos(pitch * 0.5), sp = std::sin(pitch * 0.5);
+    return { sy * sp, -cy * sp, sy * cp, cy * cp };
+}
+
+// Direct native UE5 helpers (ZERO ProcessEvent — safe on Game Thread!)
+inline bool ProjectWorldToScreenNative(uintptr_t pc, const Vec3& world, Vec2& outScreen) {
+    if (!g_base || !pc) return false;
+    using Fn = uint8_t(__fastcall*)(void*, const Vec3*, Vec2*, uint8_t);
+    auto fn = (Fn)(g_base + ds::kRvaProjectWorldToScreen);
+    return fn((void*)pc, &world, &outScreen, 0) != 0;
+}
+
+inline void SetActorCollisionNative(uintptr_t actor, bool bEnable) {
+    if (!g_base || !actor) return;
+    using Fn = void(__fastcall*)(void*, uint8_t);
+    auto fn = (Fn)(g_base + ds::kRvaActorSetEnableCol);
+    fn((void*)actor, bEnable ? 1 : 0);
+}
+
+inline bool GetActorBoundsNative(uintptr_t actor, bool bOnlyColliding, Vec3& outOrigin, Vec3& outExtent, bool bIncludeChild = true) {
+    if (!CanRead(actor, 8)) return false;
+    uintptr_t vt = SafeRead<uintptr_t>(actor);
+    if (!CanRead(vt + ds::kVOffActorGetBounds, 8)) return false;
+    uintptr_t fnAddr = SafeRead<uintptr_t>(vt + ds::kVOffActorGetBounds);
+    if (!fnAddr) return false;
+    using Fn = void(__fastcall*)(void*, uint8_t, Vec3*, Vec3*, uint8_t);
+    ((Fn)fnAddr)((void*)actor, bOnlyColliding ? 1 : 0, &outOrigin, &outExtent, bIncludeChild ? 1 : 0);
+    return std::isfinite(outOrigin.x) && std::isfinite(outExtent.x) && std::isfinite(outExtent.z);
+}
+
+inline void SetMovementModeNative(uintptr_t mv, uint8_t newMode, uint8_t customMode = 0) {
+    if (!CanRead(mv, 8)) return;
+    uintptr_t vt = SafeRead<uintptr_t>(mv);
+    if (!CanRead(vt + ds::kVOffMoveSetMode, 8)) return;
+    uintptr_t fnAddr = SafeRead<uintptr_t>(vt + ds::kVOffMoveSetMode);
+    if (!fnAddr) return;
+    using Fn = void(__fastcall*)(void*, uint8_t, uint8_t);
+    ((Fn)fnAddr)((void*)mv, newMode, customMode);
 }
 
 // Rotate a local offset by FQuat

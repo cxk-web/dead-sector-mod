@@ -276,9 +276,9 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         const wchar_t* trigs[5] = { T(L"开火", L"開火", L"Fire"), T(L"开镜", L"開鏡", L"ADS"), T(L"同时", L"同時", L"Both"), T(L"常驻", L"常駐", L"Always"), T(L"按键", L"按鍵", L"Key") };
         SegmentedRow(g, rix, ry, riw, trigs, 5, &C.btTrigger); ry += 46.f;
         HotkeyBar(g, rix, ry, riw, T(L"自定义触发键", L"自訂觸發鍵", L"Custom Key"), C.btKey, &g_bindBtKey); ry += 50.f;
-        TextWrap(g, T(L"挂钩 ZWeaponComponent::ServerFire 重定向 ZShot.Aim 方向向量，不晃动屏幕视角，同样适配短腿低位头部。",
-                      L"掛鉤 ZWeaponComponent::ServerFire 重定向 ZShot.Aim 方向向量，不晃動畫面視角，同樣適配短腿低位頭部。",
-                      L"Hooks ZWeaponComponent::ServerFire to redirect ZShot.Aim without camera snap, tracking lowered crawler heads."),
+        TextWrap(g, T(L"挂钩 ZWeaponComponent::FireOneShot 在客户端弹道射线计算前静默重定向瞄准方向，不晃动视角，同样适配短腿与低矮 Boss。",
+                      L"掛鉤 ZWeaponComponent::FireOneShot 在用戶端彈道射線計算前靜默重定向瞄準方向，不晃動視角，同樣適配短腿與低矮 Boss。",
+                      L"Hooks ZWeaponComponent::FireOneShot before client ballistic tracing for silent guaranteed hits on crawlers & bosses."),
                  RectF(rix, ry, riw, 72.f), DimC(), g_fontS);
     }
 
@@ -495,36 +495,55 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
     }
 
     // =========================================================================
-    // PAGE 9: Enemy Summon
+    // PAGE 9: Enemy Summon (All 11 Verified Official ZCheatComponent::ServerSpawn IDs!)
     // =========================================================================
     else if (page == PAGE_ENEMY_SUMM) {
-        DrawCardBox(g, cx, cy, lw, 400.f);
-        float y = cy + 14.f, x = cx + 14.f, w = lw - 28.f;
-        SectionTitle(g, x, y, w, T(L"敌人召唤（主线程安全）", L"敵人召喚（主執行緒安全）", L"Enemy Spawner")); y += 36.f;
         struct SummonEntry { const char* id; const wchar_t* sc; const wchar_t* tc; const wchar_t* en; };
-        static const SummonEntry kKinds[5] = {
-            { "walker",   L"普通感染者 (Walker)",   L"普通感染者 (Walker)",   L"Walker" },
-            { "runner",   L"疾跑感染者 (Runner)",   L"疾跑感染者 (Runner)",   L"Runner" },
-            { "crawler",  L"短腿爬行者 (Crawler)",  L"短腿爬行者 (Crawler)",  L"Crawler" },
-            { "amalgam",  L"聚合怪 Boss (Amalgam)", L"聚合怪 Boss (Amalgam)", L"Amalgam Boss" },
-            { "turncoat", L"叛变者精英 (Turncoat)", L"叛變者精英 (Turncoat)", L"Turncoat Elite" }
+        static const SummonEntry kKinds[11] = {
+            { "horde",       L"尸潮小队 (Horde x10)",     L"屍潮小隊 (Horde x10)",     L"Horde (x10)" },
+            { "squad",       L"精英混合小队 (Squad)",     L"精英混合小隊 (Squad)",     L"Elite Squad" },
+            { "wagon",       L"运尸车 Boss (MeatWagon)",  L"運屍車 Boss (MeatWagon)",  L"Meat Wagon Boss" },
+            { "amalgam",     L"聚合怪 Boss (Amalgam)",    L"聚合怪 Boss (Amalgam)",    L"Amalgam Boss" },
+            { "centipede",   L"蜈蚣 Boss (Centipede)",    L"蜈蚣 Boss (Centipede)",    L"Centipede Boss" },
+            { "mesterstoor", L"巨蠕虫 Boss (MesterStoor)",L"巨蠕蟲 Boss (MesterStoor)",L"MesterStoor Boss" },
+            { "warden",      L"典狱长 Boss (Warden)",     L"典獄長 Boss (Warden)",     L"Warden Boss" },
+            { "turncoat",    L"叛变者精英 (Turncoat)",    L"叛變者精英 (Turncoat)",    L"Turncoat Elite" },
+            { "muster",      L"集结者精英 (Muster)",      L"集結者精英 (Muster)",      L"Muster Elite" },
+            { "plane",       L"空袭战机 (Plane)",         L"空襲戰機 (Plane)",         L"Airstrike Plane" },
+            { "minefield",   L"雷区事件 (Minefield)",     L"雷區事件 (Minefield)",     L"Minefield" }
         };
-        for (int i = 0; i < 5; ++i) {
-            if (SelectButton(g, x, y, w, T(kKinds[i].sc, kKinds[i].tc, kKinds[i].en), g_summonKindIdx == i, 36.f)) {
+
+        DrawCardBox(g, cx, cy, lw, ch - 8.f);
+        float y = cy + 14.f, x = cx + 14.f, w = lw - 28.f;
+        SectionTitle(g, x, y, w, T(L"官方召唤列表（含全部 Boss / 精英）", L"官方召喚列表（含全部 Boss / 精英）", L"Official Spawner (All Bosses & Elites)")); y += 34.f;
+        for (int i = 0; i < 11; ++i) {
+            if (SelectButton(g, x, y, w, T(kKinds[i].sc, kKinds[i].tc, kKinds[i].en), g_summonKindIdx == i, 34.f)) {
                 g_summonKindIdx = i;
             }
-            y += 42.f;
+            y += 38.f;
         }
+
+        DrawCardBox(g, rx, cy, rw, 310.f);
+        float ry = cy + 14.f, rix = rx + 14.f, riw = rw - 28.f;
+        SectionTitle(g, rix, ry, riw, T(L"召唤设置与执行", L"召喚設定與執行", L"Spawn Control")); ry += 38.f;
+        int ki = std::max(0, std::min(10, g_summonKindIdx));
+        Text(g, T(kKinds[ki].sc, kKinds[ki].tc, kKinds[ki].en), RectF(rix, ry, riw, 32.f), ValueC(), g_fontB); ry += 42.f;
+
         float cntF = (float)C.summonCount;
-        SliderReset(g, x, y + 6.f, w, T(L"召唤数量", L"召喚數量", L"Spawn Count"), &cntF, 1.f, 20.f, L"%.0f", 1.f);
+        SliderReset(g, rix, ry, riw, T(L"召唤次数 / 数量", L"召喚次數 / 數量", L"Spawn Count"), &cntF, 1.f, 10.f, L"%.0f", 1.f);
         C.summonCount = (int)roundf(cntF);
-        y += 62.f;
-        if (Button(g, x, y, w, T(L"确认生成选中敌人", L"確認生成選中敵人", L"Spawn Selected Enemy"), 42.f)) {
-            int ki = std::max(0, std::min(4, g_summonKindIdx));
+        ry += 62.f;
+
+        if (Button(g, rix, ry, riw, T(L"确认生成选中敌人 / Boss", L"確認生成選中敵人 / Boss", L"Spawn Selected Target"), 44.f)) {
             ue5::FName fn = ue5::FindFNameByText(kKinds[ki].id);
             QueueJob(JOB_SUMMON_ENEMY, C.summonCount, fn);
-            ShowToast(T(L"已请求生成敌人（需房主/单人权限）", L"已請求生成敵人（需房主/單人權限）", L"Spawn requested (Host/Solo)"));
+            ShowToast(T(L"已请求生成目标（需房主/单人权限）", L"已請求生成目標（需房主/單人權限）", L"Spawn requested (Host/Solo)"));
         }
+        ry += 58.f;
+        TextWrap(g, T(L"使用 CL-15448 官方 ZCheatComponent::ServerSpawn 全量合法 ID；Boss 体积较大建议每次 1~2 只。",
+                      L"使用 CL-15448 官方 ZCheatComponent::ServerSpawn 全量合法 ID；Boss 體積較大建議每次 1~2 隻。",
+                      L"Uses verified CL-15448 official ZCheatComponent::ServerSpawn IDs. Spawn 1-2 bosses at a time."),
+                 RectF(rix, ry, riw, 60.f), DimC(), g_fontS);
     }
 
     // =========================================================================
@@ -573,7 +592,7 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         DrawCardBox(g, cx, cy, lw, 300.f);
         float y = cy + 14.f, x = cx + 14.f, w = lw - 28.f;
         SectionTitle(g, x, y, w, T(L"移动与飞行（不含循环模式）", L"移動與飛行（不含循環模式）", L"Movement & Flight")); y += 34.f;
-        Toggle(g, x, y, w, T(L"飞天模式（PgUp 升 / PgDn 降）", L"飛天模式（PgUp 升 / PgDn 降）", L"Fly Mode (PgUp / PgDn)"), &C.flyMode); y += 44.f;
+        Toggle(g, x, y, w, T(L"飞天模式（空格/PgUp 升 · Ctrl/PgDn 降）", L"飛天模式（空白/PgUp 升 · Ctrl/PgDn 降）", L"Fly Mode (Space/PgUp · Ctrl/PgDn)"), &C.flyMode); y += 44.f;
         Toggle(g, x, y, w, T(L"穿墙模式（禁用角色碰撞）", L"穿牆模式（停用角色碰撞）", L"Noclip (Disable Collision)"), &C.noclipMode); y += 48.f;
         SliderReset(g, x, y, w, T(L"飞天速度", L"飛天速度", L"Fly Speed"), &C.flySpeed, 2.f, 40.f, L"%.1f", 12.f);
     }

@@ -37,9 +37,13 @@ inline bool  g_prevInfAmmo = false;
 inline bool  g_prevFly = false;
 inline bool  g_prevNoclip = false;
 inline bool  g_prevTP = false;
-inline std::atomic<uint64_t> g_mtTickCount{0};
-inline std::atomic<bool>     g_unloadRestoreDone{false};
-inline std::atomic<bool>     g_wantUnloadRestore{false};
+inline std::atomic<uint64_t>  g_mtTickCount{0};
+inline std::atomic<bool>      g_unloadRestoreDone{false};
+inline std::atomic<bool>      g_wantUnloadRestore{false};
+inline std::atomic<uintptr_t> g_localPCAtom{0};
+inline std::atomic<uintptr_t> g_localPSAtom{0};
+inline std::atomic<uintptr_t> g_localMoveAtom{0};
+inline std::atomic<uintptr_t> g_localWepAtom{0};
 
 // ---- Main-Thread Job Queue ----
 enum MtJobKind : int {
@@ -89,30 +93,37 @@ struct ScopedDevFlag {
     }
 };
 
-// ---- Official Field Upgrade Application (ZPlayerMetaComponent) ----
+// ---- Official Field Upgrade Application (ZPlayerMetaComponent::ServerPickDraft_Core 0x57A8880) ----
+// Calls the FULL ServerPickDraft_Core path so multicast delegate 0x1489360E0 fires and applies real stats!
 inline bool ApplyFieldUpgradeMT(uintptr_t meta, uint8_t upgradeId) {
     if (!meta || !ue5::IsLiveUObject(meta) || upgradeId >= 33 || !ue5::g_base) return false;
-    using LookupFn  = const void*(__fastcall*)(uint8_t);
-    using ApplyFn   = void(__fastcall*)(void*, const void*);
-    using RefreshFn = void(__fastcall*)(void*);
+    using PickDraftFn = uint8_t(__fastcall*)(void*, int32_t, int32_t);
+    auto pickDraft = (PickDraftFn)(ue5::g_base + ds::kRvaZMetaPickDraft);
 
-    auto lookupRow  = (LookupFn)(ue5::g_base + ds::kRvaZMetaLookupUpgradeRow);
-    auto applyRow   = (ApplyFn)(ue5::g_base + ds::kRvaZMetaApplyUpgradeRow);
-    auto refreshMod = (RefreshFn)(ue5::g_base + ds::kRvaZMetaRefreshMods);
+    // Save existing draft TArray<uint8> Offers, Picked, and PendingRounds.Num so we never lose queued drafts or leak memory
+    uintptr_t origPtr     = ue5::SafeRead<uintptr_t>(meta + ds::kMetaDraftOffers + 0x00);
+    int32_t   origNum     = ue5::SafeRead<int32_t>(meta + ds::kMetaDraftOffers + 0x08);
+    int32_t   origMax     = ue5::SafeRead<int32_t>(meta + ds::kMetaDraftOffers + 0x0C);
+    int32_t   origPicked  = ue5::SafeRead<int32_t>(meta + ds::kMetaDraftPicked);
+    int32_t   origPendNum = ue5::SafeRead<int32_t>(meta + ds::kMetaDraftPendingNum);
 
-    const void* row = lookupRow(upgradeId);
-    if (!row) return false;
+    uint8_t staged[4] = { upgradeId, 0, 0, 0 };
+    ue5::SafeWrite<uintptr_t>(meta + ds::kMetaDraftOffers + 0x00, (uintptr_t)staged);
+    ue5::SafeWrite<int32_t>(meta + ds::kMetaDraftOffers + 0x08, 1);
+    ue5::SafeWrite<int32_t>(meta + ds::kMetaDraftOffers + 0x0C, 4);
+    ue5::SafeWrite<int32_t>(meta + ds::kMetaDraftPicked, -1);
+    ue5::SafeWrite<int32_t>(meta + ds::kMetaDraftPendingNum, 0);
 
-    // Increment stack counter at meta + 0x4F0 + id*4 and total count at meta + 0x1B8
-    int32_t curStacks = ue5::SafeRead<int32_t>(meta + ds::kMetaUpgradeStacks + (uintptr_t)upgradeId * 4);
-    ue5::SafeWrite<int32_t>(meta + ds::kMetaUpgradeStacks + (uintptr_t)upgradeId * 4, curStacks + 1);
-    int32_t totalPicked = ue5::SafeRead<int32_t>(meta + ds::kMetaTotalPicked);
-    ue5::SafeWrite<int32_t>(meta + ds::kMetaTotalPicked, totalPicked + 1);
+    // rev = -1 bypasses Revision check (verified at 0x1457A88AD: test r8d,r8d; js ...)
+    bool ok = pickDraft((void*)meta, 0, -1) != 0;
 
-    // Apply stat modifier directly via game's own ApplyUpgradeRow(&meta->ModStats, row) and refresh
-    applyRow((void*)(meta + ds::kMetaModStats), row);
-    refreshMod((void*)meta);
-    return true;
+    // Restore original draft state cleanly
+    ue5::SafeWrite<uintptr_t>(meta + ds::kMetaDraftOffers + 0x00, origPtr);
+    ue5::SafeWrite<int32_t>(meta + ds::kMetaDraftOffers + 0x08, origNum);
+    ue5::SafeWrite<int32_t>(meta + ds::kMetaDraftOffers + 0x0C, origMax);
+    ue5::SafeWrite<int32_t>(meta + ds::kMetaDraftPicked, origPicked);
+    ue5::SafeWrite<int32_t>(meta + ds::kMetaDraftPendingNum, origPendNum);
+    return ok;
 }
 
 inline void TriggerDraftMT(uintptr_t meta, int round) {
@@ -315,22 +326,11 @@ inline void ApplyPlayerAndMoveMT(const WorldSnap& ws, float dt, bool forceRestor
         }
     }
 
-    // Max HP & God Mode HP maintenance
-    if (forceRestore) {
-        if (g_hasPlayerBase) ue5::SafeWrite<float>(ch + ds::kCharMaxHealth, g_baseMaxHp);
-    } else {
-        float targetMax = C.useCustomMaxHp ? C.customMaxHp : g_baseMaxHp;
-        if (targetMax >= 10.f) {
-            float curMax = ue5::SafeRead<float>(ch + ds::kCharMaxHealth);
-            if (fabsf(curMax - targetMax) > 0.5f) {
-                ue5::SafeWrite<float>(ch + ds::kCharMaxHealth, targetMax);
-                if (C.useCustomMaxHp) ue5::SafeWrite<float>(ch + ds::kCharHealth, targetMax);
-            }
-        }
-        if (C.godMode) {
-            float mx = ue5::SafeRead<float>(ch + ds::kCharMaxHealth);
-            if (mx >= 10.f) ue5::SafeWrite<float>(ch + ds::kCharHealth, mx);
-        }
+    // God Mode HP maintenance on authoritative ZPlayerState::Health01 (+0x398)
+    // (Custom Max HP is enforced cleanly via ZPlayerState::ApplyDamage hook!)
+    if (!forceRestore && C.godMode && ws.localPS && ue5::IsLiveUObject(ws.localPS)) {
+        ue5::SafeWrite<uint8_t>(ws.localPS + ds::kPSDowned, 0);
+        ue5::SafeWrite<float>(ws.localPS + ds::kPSHealth01, 1.f);
     }
 
     // Points maintenance
@@ -344,61 +344,54 @@ inline void ApplyPlayerAndMoveMT(const WorldSnap& ws, float dt, bool forceRestor
         }
     }
 
-    // Walk Speed, Fly & Noclip
-    if (ue5::CanRead(mv, ds::kMoveCheatFlying + 8)) {
+    // Fly Mode (native SetMovementMode + camera-relative 3D Velocity; speed scaling handled by GetMaxSpeed hook!)
+    (void)dt;
+    if (ue5::CanRead(mv, ds::kMoveMaxFlySpeed + 8)) {
         if (forceRestore) {
-            if (g_hasPlayerBase) {
-                ue5::SafeWrite<float>(mv + ds::kMoveMaxWalkSpeed, g_baseWalkSpeed);
-                ue5::SafeWrite<float>(mv + ds::kMoveMaxWalkCrouched, g_baseCrouchSpeed);
-                ue5::SafeWrite<float>(mv + ds::kMoveGravityScale, g_baseGravity);
-                ue5::SafeWrite<uint8_t>(mv + ds::kMoveMode, 1); // Walking
+            if (g_prevFly) {
+                ue5::SafeWrite<float>(mv + ds::kMoveGravityScale, g_hasPlayerBase ? g_baseGravity : 1.f);
+                ue5::SetMovementModeNative(mv, 1, 0); // MOVE_Walking
+                g_prevFly = false;
             }
         } else {
-            if (g_hasPlayerBase) {
-                ue5::SafeWrite<float>(mv + ds::kMoveMaxWalkSpeed, g_baseWalkSpeed * C.playerSpeedMul);
-                ue5::SafeWrite<float>(mv + ds::kMoveMaxWalkCrouched, g_baseCrouchSpeed * C.playerSpeedMul);
-            }
             if (C.flyMode) {
-                ue5::SafeWrite<float>(mv + ds::kMoveGravityScale, 0.f);
-                ue5::SafeWrite<uint8_t>(mv + ds::kMoveMode, 5); // MOVE_Flying
+                if (!g_prevFly || ue5::SafeRead<uint8_t>(mv + ds::kMoveMode) != 5) {
+                    ue5::SafeWrite<float>(mv + ds::kMoveGravityScale, 0.f);
+                    ue5::SetMovementModeNative(mv, 5, 0); // MOVE_Flying
+                }
                 ue5::SafeWrite<float>(mv + ds::kMoveMaxFlySpeed, C.flySpeed * 120.f);
-                // Vertical control with PageUp / PageDown (or Space / Ctrl)
-                ue5::Vec3 loc{};
-                uintptr_t root = ue5::SafeRead<uintptr_t>(ch + ds::kActorRootComp);
-                if (ue5::CanRead(root, ds::kSceneRelLocation + 24)) {
-                    loc = ue5::SafeRead<ue5::Vec3>(root + ds::kSceneRelLocation);
-                    double vz = 0.0;
-                    if (GetAsyncKeyState(VK_PRIOR) & 0x8000) vz += (double)C.flySpeed * 80.0 * dt;
-                    if (GetAsyncKeyState(VK_NEXT)  & 0x8000) vz -= (double)C.flySpeed * 80.0 * dt;
-                    if (vz != 0.0) {
-                        loc.z += vz;
-                        ue5::SafeWrite<ue5::Vec3>(root + ds::kSceneRelLocation, loc);
+                // Direct 3D velocity flight (WASD horizontal + Space/PgUp up + Ctrl/PgDn down)
+                if (!g_menuOpen) {
+                    ue5::CamView cam{};
+                    g_cam.Read(cam);
+                    ue5::Vec3 wish{ 0.0, 0.0, 0.0 };
+                    if (cam.valid) {
+                        if (GetAsyncKeyState('W') & 0x8000) wish = wish + cam.forward;
+                        if (GetAsyncKeyState('S') & 0x8000) wish = wish - cam.forward;
+                        if (GetAsyncKeyState('D') & 0x8000) wish = wish + cam.right;
+                        if (GetAsyncKeyState('A') & 0x8000) wish = wish - cam.right;
                     }
+                    if ((GetAsyncKeyState(VK_SPACE) & 0x8000) || (GetAsyncKeyState(VK_PRIOR) & 0x8000)) wish.z += 1.0;
+                    if ((GetAsyncKeyState(VK_LCONTROL) & 0x8000) || (GetAsyncKeyState(VK_NEXT) & 0x8000)) wish.z -= 1.0;
+                    double spd = (double)C.flySpeed * 100.0;
+                    if (GetAsyncKeyState(VK_LSHIFT) & 0x8000) spd *= 1.8;
+                    ue5::Vec3 vel = (wish.Length() > 0.05) ? (wish.Normalized() * spd) : ue5::Vec3{ 0.0, 0.0, 0.0 };
+                    ue5::SafeWrite<ue5::Vec3>(mv + ds::kMoveVelocity, vel);
                 }
                 g_prevFly = true;
             } else if (g_prevFly) {
-                ue5::SafeWrite<float>(mv + ds::kMoveGravityScale, g_baseGravity);
-                ue5::SafeWrite<uint8_t>(mv + ds::kMoveMode, 1);
+                ue5::SafeWrite<float>(mv + ds::kMoveGravityScale, g_hasPlayerBase ? g_baseGravity : 1.f);
+                ue5::SetMovementModeNative(mv, 1, 0); // MOVE_Walking
                 g_prevFly = false;
             }
         }
     }
 
-    // Noclip: toggle actor collision enabled flag on capsule
-    uintptr_t cap = ue5::SafeRead<uintptr_t>(ch + ds::kCharCapsule);
-    if (ue5::CanRead(cap, 0x100)) {
+    // Noclip: direct native AActor::SetActorEnableCollision (0x3477370 — ZERO ProcessEvent!)
+    {
         bool wantNoClip = !forceRestore && C.noclipMode;
         if (wantNoClip != g_prevNoclip) {
-            // AActor::bActorEnableCollision is in AActor+0x5C (bit 0x40 in UE5); also call SetActorEnableCollision via ProcessEvent!
-            static uintptr_t fnSetCol = 0;
-            if (!fnSetCol) {
-                uintptr_t clsAct = ue5::FindObjectByName("Actor", "Class");
-                if (clsAct) fnSetCol = ue5::FindFunctionOnClass(clsAct, "SetActorEnableCollision");
-            }
-            if (fnSetCol) {
-                uint8_t param = wantNoClip ? 0 : 1;
-                ue5::CallProcessEvent(ch, fnSetCol, &param);
-            }
+            ue5::SetActorCollisionNative(ch, !wantNoClip);
             g_prevNoclip = wantNoClip;
         }
     }
@@ -540,7 +533,97 @@ inline void ProcessMtJobs(const WorldSnap& ws) {
     }
 }
 
-// ---- Game-Thread Tick Hook (ZCharacter::Tick, RVA 0x5080910, stealLen=9, zero RIP-rel) ----
+// ---- Periodic Game-Thread Projection Calibration & Boss Bounds Refresh ----
+inline void CalibrateProjectionMT(uintptr_t pc, int sw, int sh) {
+    if (!pc || sw <= 0 || sh <= 0 || !ue5::IsLiveUObject(pc)) return;
+    uintptr_t pcm = ue5::SafeRead<uintptr_t>(pc + ds::kPCCameraManager);
+    if (!ue5::CanRead(pcm, ds::kCamCachePOV + 0x40)) return;
+    ue5::Vec3 loc = ue5::SafeRead<ue5::Vec3>(pcm + ds::kCamCachePOV + 0x00);
+    ue5::Rotator rot = ue5::SafeRead<ue5::Rotator>(pcm + ds::kCamCachePOV + 0x18);
+    float fov = ue5::SafeRead<float>(pcm + ds::kCamCachePOV + 0x30);
+    if (fov < 10.f || fov > 170.f) return;
+
+    ue5::CamView cv = ue5::BuildCamView(loc, rot, fov, sw, sh);
+    ue5::Vec3 pCenter = loc + cv.forward * 1000.0;
+    ue5::Vec3 pRight  = pCenter + cv.right * 200.0;
+    ue5::Vec3 pUp     = pCenter + cv.up    * 200.0;
+    ue5::Vec2 sC{}, sR{}, sU{};
+    if (ue5::ProjectWorldToScreenNative(pc, pCenter, sC) &&
+        ue5::ProjectWorldToScreenNative(pc, pRight,  sR) &&
+        ue5::ProjectWorldToScreenNative(pc, pUp,     sU)) {
+        double expected = ((double)sw * 0.5) * (200.0 / 1000.0) / cv.tanHalfFov;
+        if (expected > 5.0) {
+            double rx = (sR.x - sC.x) / expected;
+            double ry = (sC.y - sU.y) / expected;
+            if (std::isfinite(rx) && rx > 0.45 && rx < 2.2) ue5::g_projCorrX.store(rx, std::memory_order_relaxed);
+            if (std::isfinite(ry) && ry > 0.45 && ry < 2.2) ue5::g_projCorrY.store(ry, std::memory_order_relaxed);
+        }
+    }
+}
+
+inline void RefreshBossBoundsMT() {
+    std::vector<uintptr_t> bosses;
+    {
+        std::lock_guard<std::mutex> lk(g_snapMtx);
+        for (const auto& e : g_enemySnap) {
+            if (e.isBoss) bosses.push_back(e.actor);
+        }
+    }
+    if (bosses.empty()) return;
+    std::unordered_map<uintptr_t, CachedBounds> fresh;
+    for (uintptr_t b : bosses) {
+        if (!ue5::IsLiveUObject(b)) continue;
+        ue5::Vec3 orig{}, ext{};
+        if (ue5::GetActorBoundsNative(b, false, orig, ext, true) && ext.z >= 5.0 && ext.z <= 1200.0) {
+            fresh[b] = { orig, ext, true };
+        }
+    }
+    std::lock_guard<std::mutex> lk(g_boundsMtx);
+    g_bossBoundsCache = std::move(fresh);
+}
+
+// ---- ZPlayerState::ApplyDamage Hook (0x53D8330, stealLen=9) — Custom Max HP & Bulletproof God Mode ----
+inline ue5::InlineHook g_psApplyDamageHook;
+using PSApplyDamageFn = void(__fastcall*)(void* self, float dmg01, void* a3, void* a4, void* a5, uint64_t a6);
+
+inline void __fastcall HookPSApplyDamage(void* self, float dmg01, void* a3, void* a4, void* a5, uint64_t a6) {
+    if ((uintptr_t)self == g_localPSAtom.load(std::memory_order_relaxed) && dmg01 > 0.f) {
+        if (C.godMode) return;
+        if (C.useCustomMaxHp && C.customMaxHp >= 10.f) {
+            dmg01 *= (100.f / C.customMaxHp);
+        }
+    }
+    ((PSApplyDamageFn)g_psApplyDamageHook.tramp)(self, dmg01, a3, a4, a5, a6);
+}
+
+inline bool InstallPSApplyDamageHook() {
+    if (!ue5::g_base) return false;
+    static const uint8_t kPro[9] = { 0xF3, 0x0F, 0x11, 0x4C, 0x24, 0x10, 0x53, 0x41, 0x54 };
+    return ue5::InstallInlineHook(g_psApplyDamageHook, ue5::g_base + ds::kRvaZPSApplyDamage, (void*)&HookPSApplyDamage, 9, kPro, sizeof(kPro));
+}
+
+// ---- ZCharacterMovementComponent::GetMaxSpeed Hook (0x534C660, stealLen=6) — True Walk/Sprint/Crouch/Fly Speed ----
+inline ue5::InlineHook g_moveMaxSpeedHook;
+using MoveGetMaxSpeedFn = float(__fastcall*)(void* mv);
+
+inline float __fastcall HookMoveGetMaxSpeed(void* mv) {
+    float spd = ((MoveGetMaxSpeedFn)g_moveMaxSpeedHook.tramp)(mv);
+    if ((uintptr_t)mv == g_localMoveAtom.load(std::memory_order_relaxed)) {
+        if (C.flyMode) return C.flySpeed * 120.f;
+        if (C.playerSpeedMul > 0.05f && fabsf(C.playerSpeedMul - 1.f) > 0.005f) {
+            spd *= C.playerSpeedMul;
+        }
+    }
+    return spd;
+}
+
+inline bool InstallMoveMaxSpeedHook() {
+    if (!ue5::g_base) return false;
+    static const uint8_t kPro[6] = { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57 };
+    return ue5::InstallInlineHook(g_moveMaxSpeedHook, ue5::g_base + ds::kRvaZMoveGetMaxSpeed, (void*)&HookMoveGetMaxSpeed, 6, kPro, sizeof(kPro));
+}
+
+// ---- Game-Thread Tick Hook (ZCharacter::Tick, RVA 0x5369480, stealLen=9, zero RIP-rel) ----
 inline ue5::InlineHook g_charTickHook;
 using CharTickFn = void(__fastcall*)(void* self, float dt);
 
@@ -556,6 +639,12 @@ inline void __fastcall HookZCharTick(void* self, float dt) {
     if ((uintptr_t)self != ws.localChar) return;
     g_mtTickCount.fetch_add(1, std::memory_order_relaxed);
 
+    // Publish authoritative local pointers for movement, damage, and fire hooks
+    g_localPCAtom.store(ws.localPC, std::memory_order_relaxed);
+    g_localPSAtom.store(ws.localPS, std::memory_order_relaxed);
+    g_localMoveAtom.store(ue5::SafeRead<uintptr_t>(ws.localChar + ds::kCharMovement), std::memory_order_relaxed);
+    g_localWepAtom.store(ue5::SafeRead<uintptr_t>(ws.localChar + ds::kCharWeaponComp), std::memory_order_relaxed);
+
     if (g_wantUnloadRestore.load()) {
         ApplyWeaponTuningMT(ws.localChar, true);
         ApplyEnemyTuningMT(true);
@@ -564,20 +653,21 @@ inline void __fastcall HookZCharTick(void* self, float dt) {
         return;
     }
 
-    // Fast camera publish right on game thread for zero-jitter ESP!
-    if (ws.localPC && g_bw > 0 && g_bh > 0) {
-        RefreshCameraFromPC(ws.localPC, g_bw, g_bh);
-    }
-
     // Apply continuous gameplay state safely on Game Thread
     if (C.infMag || C.infReserve) RefillAmmoMT(ws.localChar, C.infMag, C.infReserve);
     ApplyWeaponTuningMT(ws.localChar, false);
     ApplyPlayerAndMoveMT(ws, dt, false);
 
-    // Throttle enemy tuning & auto-clear on game thread
+    // Throttle enemy tuning, boss bounds refresh, projection calibration, and auto-clear
     static ULONGLONG s_lastEnemyTune = 0;
     static ULONGLONG s_lastAutoClear = 0;
+    static ULONGLONG s_lastCalib = 0;
     ULONGLONG now = GetTickCount64();
+    if (now - s_lastCalib >= 300) {
+        s_lastCalib = now;
+        if (ws.localPC && g_bw > 0 && g_bh > 0) CalibrateProjectionMT(ws.localPC, g_bw, g_bh);
+        RefreshBossBoundsMT();
+    }
     if (now - s_lastEnemyTune >= 120) {
         s_lastEnemyTune = now;
         ApplyEnemyTuningMT(false);

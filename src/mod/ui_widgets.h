@@ -457,15 +457,20 @@ inline void EnsureColorPickerBitmaps(float hue) {
 // 3 MUTUALLY INDEPENDENT ESP RENDERERS (Zero per-entity GDI+ allocations!)
 // =========================================================================
 
-// ---- 1. Enemy ESP (Dynamic Short-Leg 11-Part Head + ZHitBoxComponent OBB) ----
+// ---- 1. Enemy ESP (Dynamic Short-Leg 11-Part Head + ZHitBoxComponent OBB + Zero-Lag Live Refresh) ----
 inline void DrawEnemyESP(Graphics& g, int w, int h, const ue5::CamView& cam) {
     if (!C.espEnemy) return;
     std::vector<EnemySnap> snap;
     int remTotal = 0;
     {
         std::lock_guard<std::mutex> lk(g_snapMtx);
-        snap = g_enemySnap;
         remTotal = g_worldSnap.enemiesLeft;
+    }
+    if (cam.valid) {
+        RefreshEnemiesForFrame(snap, cam.loc);
+    } else {
+        std::lock_guard<std::mutex> lk(g_snapMtx);
+        snap = g_enemySnap;
     }
 
     // Dynamic Island (top center)

@@ -2,6 +2,7 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#include <unordered_map>
 #include <cmath>
 #include "../ue5/ue5_core.h"
 #include "config.h"
@@ -33,6 +34,9 @@ struct ClassCache {
     uintptr_t clsZTurncoat = 0;
     uintptr_t clsZRudolpha = 0;
     uintptr_t clsZMesterStoor = 0;
+    uintptr_t clsZMeatWagon = 0;
+    uintptr_t clsZMuster = 0;
+    uintptr_t clsZBloodSeed = 0;
     bool resolved = false;
 };
 
@@ -63,8 +67,32 @@ inline void ResolveClassesOnce() {
     GCls.clsZTurncoat         = ue5::FindObjectByName("ZTurncoat", "Class");
     GCls.clsZRudolpha         = ue5::FindObjectByName("ZRudolpha", "Class");
     GCls.clsZMesterStoor      = ue5::FindObjectByName("ZMesterStoor", "Class");
+    GCls.clsZMeatWagon        = ue5::FindObjectByName("ZMeatWagon", "Class");
+    GCls.clsZMuster           = ue5::FindObjectByName("ZMuster", "Class");
+    GCls.clsZBloodSeed        = ue5::FindObjectByName("ZBloodSeed", "Class");
     GCls.resolved = (GCls.clsZEnemy != 0 && GCls.clsZCharacter != 0);
 }
+
+inline bool IsBossActorClass(uintptr_t cls) {
+    if (!cls) return false;
+    return (GCls.clsZAmalgam && cls == GCls.clsZAmalgam) ||
+           (GCls.clsZCentipede && cls == GCls.clsZCentipede) ||
+           (GCls.clsZTurncoat && cls == GCls.clsZTurncoat) ||
+           (GCls.clsZRudolpha && cls == GCls.clsZRudolpha) ||
+           (GCls.clsZMesterStoor && cls == GCls.clsZMesterStoor) ||
+           (GCls.clsZMeatWagon && cls == GCls.clsZMeatWagon) ||
+           (GCls.clsZMuster && cls == GCls.clsZMuster) ||
+           (GCls.clsZBloodSeed && cls == GCls.clsZBloodSeed);
+}
+
+// Per-boss live bounds cache (populated on Game Thread via native AActor::GetActorBounds!)
+struct CachedBounds {
+    ue5::Vec3 origin{};
+    ue5::Vec3 extent{};
+    bool valid = false;
+};
+inline std::mutex g_boundsMtx;
+inline std::unordered_map<uintptr_t, CachedBounds> g_bossBoundsCache;
 
 // ---- Snapshot Data Structures (3 independent ESPs + Armory/Upgrades/World) ----
 struct EnemySnap {
@@ -222,19 +250,175 @@ inline void EnsureArmoryLoaded() {
     }
 }
 
-// Fast camera publish (called on game thread or worker thread)
-inline void RefreshCameraFromPC(uintptr_t pc, int screenW, int screenH) {
-    if (!pc || !ue5::IsLiveUObject(pc)) {
-        ue5::CamView inv{}; inv.valid = false;
-        g_cam.Publish(inv);
-        return;
-    }
+// Fast direct live camera read (called directly in RenderFrame & Aimbot for ZERO frame/movement lag!)
+inline ue5::CamView ReadCameraLive(uintptr_t pc, int screenW, int screenH) {
+    ue5::CamView inv{};
+    inv.valid = false;
+    if (!pc || !ue5::CanRead(pc, ds::kPCCameraManager + 8)) return inv;
     uintptr_t pcm = ue5::SafeRead<uintptr_t>(pc + ds::kPCCameraManager);
-    if (!ue5::CanRead(pcm, ds::kCamCachePOV + 0x40)) return;
+    if (!ue5::CanRead(pcm, ds::kCamCachePOV + 0x40)) return inv;
     ue5::Vec3 loc = ue5::SafeRead<ue5::Vec3>(pcm + ds::kCamCachePOV + 0x00);
     ue5::Rotator rot = ue5::SafeRead<ue5::Rotator>(pcm + ds::kCamCachePOV + 0x18);
     float fov = ue5::SafeRead<float>(pcm + ds::kCamCachePOV + 0x30);
-    g_cam.Publish(ue5::BuildCamView(loc, rot, fov, screenW, screenH));
+    ue5::CamView v = ue5::BuildCamView(loc, rot, fov, screenW, screenH);
+    g_cam.Publish(v);
+    return v;
+}
+
+// Live-refresh a single ZEnemy's world coordinates & scaled HitBox OBB (0.002ms per enemy!)
+inline bool RefreshZEnemyLive(EnemySnap& es, const ue5::Vec3& refPos) {
+    uintptr_t e = es.actor;
+    if (!ue5::CanRead(e, ds::kEnemyHitCacheBase + 0x200)) return false;
+    uint8_t life = ue5::SafeRead<uint8_t>(e + ds::kEnemyLifeState);
+    if (life != 0 && life != 2) return false;
+    if (ue5::SafeRead<uint8_t>(e + ds::kEnemyDeathMode) != 0) return false;
+    if (ue5::SafeRead<uint8_t>(e + ds::kEnemyForcedDeath) != 0) return false;
+    int32_t curMhp = ue5::SafeRead<int32_t>(e + ds::kEnemyCurHP);
+    if (curMhp <= 0) return false;
+
+    ue5::Vec3 root{};
+    if (!ue5::GetActorLocation(e, root)) return false;
+    es.rootPos = root;
+    es.distM = (float)((root - refPos).Length() * 0.01);
+    int32_t maxMhp = ue5::SafeRead<int32_t>(e + ds::kEnemyMaxHP);
+    if (maxMhp < curMhp) maxMhp = curMhp;
+    es.hp = curMhp * 0.001f;
+    es.maxHp = maxMhp * 0.001f;
+
+    uintptr_t cap = ue5::SafeRead<uintptr_t>(e + ds::kEnemyCapsule);
+    es.capsuleHH = ue5::CanRead(cap, ds::kCapsuleHalfHeight + 8)
+                 ? ue5::SafeRead<float>(cap + ds::kCapsuleHalfHeight) : 90.f;
+    es.isShortLeg = (es.capsuleHH > 5.f && es.capsuleHH < 65.f);
+
+    // Live ZHitBoxComponent OBB WITH ComponentToWorld.Scale3D applied (fixes scaled Elites/Brutes/Wardens/Hounds!)
+    uintptr_t hb = ue5::SafeRead<uintptr_t>(e + ds::kEnemyHitBox);
+    if (ue5::CanRead(hb, ds::kBoxExtent + 24)) {
+        es.boxRot    = ue5::SafeRead<ue5::Quat>(hb + ds::kSceneCompToWorld + 0x00);
+        es.boxCenter = ue5::SafeRead<ue5::Vec3>(hb + ds::kSceneCompToWorld + 0x20);
+        ue5::Vec3 sc = ue5::SafeRead<ue5::Vec3>(hb + ds::kSceneCompToWorld + 0x40);
+        ue5::Vec3 ex = ue5::SafeRead<ue5::Vec3>(hb + ds::kBoxExtent);
+        double sx = (std::isfinite(sc.x) && std::fabs(sc.x) > 0.05 && std::fabs(sc.x) < 20.0) ? std::fabs(sc.x) : 1.0;
+        double sy = (std::isfinite(sc.y) && std::fabs(sc.y) > 0.05 && std::fabs(sc.y) < 20.0) ? std::fabs(sc.y) : 1.0;
+        double sz = (std::isfinite(sc.z) && std::fabs(sc.z) > 0.05 && std::fabs(sc.z) < 20.0) ? std::fabs(sc.z) : 1.0;
+        es.boxExtent = { ex.x * sx, ex.y * sy, ex.z * sz };
+    }
+    if (es.boxExtent.z < 5.0 || es.boxExtent.z > 500.0) {
+        es.boxCenter = root;
+        es.boxExtent = { 34.0, 34.0, (double)es.capsuleHH };
+        es.boxRot    = { 0, 0, 0, 1 };
+    }
+
+    // Verified EZBodyPart order: 0=Torso, 1=Head, 10=Pelvis!
+    // Prefer live hitbox cache (+0x84A0 + idx*0x60 + 0x20), fallback to Parts array (+0x22B0 + idx*0x100)
+    auto readPart = [&](int idx, const ue5::Vec3& fallback) -> ue5::Vec3 {
+        ue5::Vec3 p = ue5::SafeRead<ue5::Vec3>(e + ds::kEnemyHitCacheBase + (uintptr_t)idx * ds::kEnemyHitCacheStride + 0x20);
+        bool ok = std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
+                  (p.x != 0.0 || p.y != 0.0 || p.z != 0.0) &&
+                  (p - root).Length() <= 320.0;
+        if (!ok) {
+            p = ue5::SafeRead<ue5::Vec3>(e + ds::kEnemyPartsBase + (uintptr_t)idx * ds::kEnemyPartStride);
+            ok = std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
+                 (p.x != 0.0 || p.y != 0.0 || p.z != 0.0) &&
+                 (p - root).Length() <= 320.0;
+        }
+        return ok ? p : fallback;
+    };
+    ue5::Vec3 fbHead   = { es.boxCenter.x, es.boxCenter.y, es.boxCenter.z + es.boxExtent.z * 0.65 };
+    ue5::Vec3 fbTorso  = { es.boxCenter.x, es.boxCenter.y, es.boxCenter.z + es.boxExtent.z * 0.12 };
+    ue5::Vec3 fbPelvis = { es.boxCenter.x, es.boxCenter.y, es.boxCenter.z - es.boxExtent.z * 0.22 };
+    es.headPos   = readPart(ds::kEnemyPartHead,   fbHead);
+    es.chestPos  = readPart(ds::kEnemyPartTorso,  fbTorso);
+    es.pelvisPos = readPart(ds::kEnemyPartPelvis, fbPelvis);
+    return true;
+}
+
+// Live-refresh a Boss/Special actor's world position & real GetActorBounds geometry
+inline bool RefreshBossLive(EnemySnap& es, const ue5::Vec3& refPos) {
+    uintptr_t e = es.actor;
+    if (!ue5::CanRead(e, ds::kActorRootComp + 8)) return false;
+    if ((ue5::SafeRead<uint8_t>(e + ds::kActorFlags60) & 0x80) != 0) return false;
+    ue5::Vec3 root{};
+    if (!ue5::GetActorLocation(e, root)) return false;
+
+    ue5::Vec3 prevRoot = es.rootPos;
+    es.rootPos = root;
+    es.distM = (float)((root - refPos).Length() * 0.01);
+
+    CachedBounds cb{};
+    {
+        std::lock_guard<std::mutex> lk(g_boundsMtx);
+        auto it = g_bossBoundsCache.find(e);
+        if (it != g_bossBoundsCache.end()) cb = it->second;
+    }
+    if (cb.valid && cb.extent.z >= 5.0 && cb.extent.z <= 1200.0 && cb.extent.x >= 5.0) {
+        // Track live root delta on top of last Game-Thread GetActorBounds origin so movement has zero lag!
+        ue5::Vec3 delta = root - prevRoot;
+        if (delta.Length() > 400.0) delta = { 0, 0, 0 };
+        es.boxCenter = cb.origin + delta;
+        es.boxExtent = cb.extent;
+        es.boxRot    = { 0, 0, 0, 1 };
+        // Aim target stays strictly INSIDE the actual model bounds (never floating above low bosses!)
+        es.headPos   = { es.boxCenter.x, es.boxCenter.y, es.boxCenter.z + es.boxExtent.z * 0.45 };
+        es.chestPos  = es.boxCenter;
+        es.pelvisPos = { es.boxCenter.x, es.boxCenter.y, es.boxCenter.z - es.boxExtent.z * 0.25 };
+    } else {
+        // Fallback before first Game-Thread GetActorBounds sample: conservative low-center bounds
+        es.boxCenter = root;
+        es.boxExtent = { 55.0, 55.0, 55.0 };
+        es.boxRot    = { 0, 0, 0, 1 };
+        es.headPos   = { root.x, root.y, root.z + 25.0 };
+        es.chestPos  = root;
+        es.pelvisPos = { root.x, root.y, root.z - 15.0 };
+    }
+    return true;
+}
+
+inline std::wstring EnemyKindLabel(uint8_t kind, bool isShortLeg) {
+    switch (kind) {
+        case 0: return (isShortLeg && C.espShortLegTag) ? T(L"感染者[短腿]", L"感染者[短腿]", L"Crawler") : T(L"感染者", L"感染者", L"Walker");
+        case 1: return (isShortLeg && C.espShortLegTag) ? T(L"疾跑者[短腿]", L"疾跑者[短腿]", L"Runner[Crawl]") : T(L"疾跑者", L"疾跑者", L"Runner");
+        case 2: return T(L"暴徒精英", L"暴徒精英", L"Brute");
+        case 3: return T(L"吐酸精英", L"吐酸精英", L"Spitter");
+        case 4: return T(L"爬行者[短腿]", L"爬行者[短腿]", L"Crawler");
+        case 5: return T(L"典狱长 Boss", L"典獄長 Boss", L"Warden");
+        case 6: return T(L"聚合怪 Boss", L"聚合怪 Boss", L"Amalgam");
+        case 7: return T(L"鲁道夫 Boss", L"魯道夫 Boss", L"Rudolpha");
+        case 8: return T(L"圣诞夫人", L"聖誕夫人", L"MrsClaus");
+        case 9: return T(L"圣诞老人", L"聖誕老人", L"Santa");
+        case 10: return T(L"猎犬", L"獵犬", L"Hound");
+        case 11: return T(L"姜饼人", L"薑餅人", L"Gingerbread");
+        case 12: return T(L"雪人 Boss", L"雪人 Boss", L"Snowman");
+        default: return (isShortLeg && C.espShortLegTag) ? T(L"感染者[短腿]", L"感染者[短腿]", L"Crawler") : T(L"感染者", L"感染者", L"Infected");
+    }
+}
+
+inline std::wstring BossClassLabel(uintptr_t cls, uintptr_t actor) {
+    if (cls == GCls.clsZMeatWagon)   return T(L"运尸车 Boss", L"運屍車 Boss", L"Meat Wagon");
+    if (cls == GCls.clsZAmalgam)     return T(L"聚合怪 Boss", L"聚合怪 Boss", L"Amalgam");
+    if (cls == GCls.clsZCentipede)   return T(L"蜈蚣 Boss",   L"蜈蚣 Boss",   L"Centipede");
+    if (cls == GCls.clsZTurncoat)    return T(L"叛变者精英",  L"叛變者精英",  L"Turncoat");
+    if (cls == GCls.clsZMesterStoor) return T(L"巨蠕虫 Boss", L"巨蠕蟲 Boss", L"MesterStoor");
+    if (cls == GCls.clsZMuster)      return T(L"集结者精英",  L"集結者精英",  L"Muster");
+    if (cls == GCls.clsZRudolpha)    return T(L"鲁道夫 Boss", L"魯道夫 Boss", L"Rudolpha");
+    if (cls == GCls.clsZBloodSeed)   return T(L"血种 Boss",   L"血種 Boss",   L"Blood Seed");
+    return ue5::Utf8ToWide(ue5::GetClassName(actor));
+}
+
+// Refresh ALL live enemies right before ESP render / Aimbot so player movement has ZERO lag!
+inline void RefreshEnemiesForFrame(std::vector<EnemySnap>& out, const ue5::Vec3& refPos) {
+    {
+        std::lock_guard<std::mutex> lk(g_snapMtx);
+        out = g_enemySnap;
+    }
+    size_t writeIdx = 0;
+    for (size_t i = 0; i < out.size(); ++i) {
+        bool alive = out[i].isBoss ? RefreshBossLive(out[i], refPos) : RefreshZEnemyLive(out[i], refPos);
+        if (alive) {
+            if (writeIdx != i) out[writeIdx] = std::move(out[i]);
+            ++writeIdx;
+        }
+    }
+    out.resize(writeIdx);
 }
 
 // Helper: extract weapon info from ZWeaponDef*
@@ -298,9 +482,7 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
             if (ue5::SafeRead<uint8_t>(a + ds::kPCIsLocal) != 0 || !ws.localPC) {
                 ws.localPC = a;
             }
-        } else if (cls == GCls.clsZEnemy || (GCls.clsZAmalgam && cls == GCls.clsZAmalgam) ||
-                   (GCls.clsZCentipede && cls == GCls.clsZCentipede) || (GCls.clsZTurncoat && cls == GCls.clsZTurncoat) ||
-                   (GCls.clsZRudolpha && cls == GCls.clsZRudolpha) || (GCls.clsZMesterStoor && cls == GCls.clsZMesterStoor)) {
+        } else if (cls == GCls.clsZEnemy || IsBossActorClass(cls) || ue5::IsA(a, GCls.clsZEnemy)) {
             enemyActors.push_back(a);
         } else if (scanStaticSpots) {
             if (cls == GCls.clsZWallBuy || cls == GCls.clsZGunDrop || cls == GCls.clsZSupplyCrate || cls == GCls.clsZBlackMarket) {
@@ -312,12 +494,9 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
     }
 
     if (ws.localPC) {
-        RefreshCameraFromPC(ws.localPC, screenW, screenH);
         uintptr_t pawn = ue5::SafeRead<uintptr_t>(ws.localPC + ds::kPCAcknowledgedPawn);
-        if (ue5::IsLiveUObject(pawn) && ue5::GetObjClass(pawn) == GCls.clsZCharacter) {
+        if (ue5::IsLiveUObject(pawn) && ue5::IsA(pawn, GCls.clsZCharacter)) {
             ws.localChar = pawn;
-            ws.hp    = ue5::SafeRead<float>(pawn + ds::kCharHealth);
-            ws.maxHp = ue5::SafeRead<float>(pawn + ds::kCharMaxHealth);
             ws.inMatch = true;
         }
     }
@@ -347,6 +526,9 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
                     if (!ws.localPS || psOwner == ws.localPC) {
                         ws.localPS = ps;
                         ws.points = pe.points;
+                        float effMax = C.useCustomMaxHp ? std::max(10.f, C.customMaxHp) : 100.f;
+                        ws.maxHp = effMax;
+                        ws.hp = std::max(0.f, std::min(1.f, pe.hp01)) * effMax;
                         pe.isLocal = true;
                     }
                 }
@@ -407,82 +589,23 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
     g_cam.Read(cam);
     ue5::Vec3 refPos = cam.valid ? cam.loc : ue5::Vec3{};
 
-    // Process living enemies (with full short-leg / 11-part procedural anatomy + HitBox OBB)
+    // Process living enemies (ZEnemy + all Boss/Elite classes including ZMeatWagon, ZMuster, ZBloodSeed)
+    (void)screenW; (void)screenH;
     for (uintptr_t e : enemyActors) {
         uintptr_t cls = ue5::GetObjClass(e);
-        bool isStdEnemy = (cls == GCls.clsZEnemy);
-        if (isStdEnemy) {
-            uint8_t life = ue5::SafeRead<uint8_t>(e + ds::kEnemyLifeState);
-            if (life != 0 && life != 2) continue; // Only live (0) or entering (2), skip corpses (4)!
-            if (ue5::SafeRead<uint8_t>(e + ds::kEnemyDeathMode) != 0) continue;
-            if (ue5::SafeRead<uint8_t>(e + ds::kEnemyForcedDeath) != 0) continue;
-        }
-        ue5::Vec3 root{};
-        if (!ue5::GetActorLocation(e, root)) continue;
-
+        bool isStdEnemy = (cls == GCls.clsZEnemy || ue5::IsA(e, GCls.clsZEnemy));
         EnemySnap es{};
         es.actor = e;
-        es.rootPos = root;
-        es.distM = (float)((root - refPos).Length() * 0.01); // UE cm -> meters
         es.isBoss = !isStdEnemy;
 
         if (isStdEnemy) {
-            int32_t curMhp = ue5::SafeRead<int32_t>(e + ds::kEnemyCurHP);
-            int32_t maxMhp = ue5::SafeRead<int32_t>(e + ds::kEnemyMaxHP);
-            if (curMhp <= 0) continue; // Dead guard
-            if (maxMhp < curMhp) maxMhp = curMhp;
-            es.hp    = curMhp * 0.001f;
-            es.maxHp = maxMhp * 0.001f;
-
-            uintptr_t cap = ue5::SafeRead<uintptr_t>(e + ds::kEnemyCapsule);
-            es.capsuleHH = ue5::CanRead(cap, ds::kCapsuleHalfHeight + 8)
-                         ? ue5::SafeRead<float>(cap + ds::kCapsuleHalfHeight) : 90.f;
-            es.isShortLeg = (es.capsuleHH > 5.f && es.capsuleHH < 65.f);
-
-            // Live ZHitBoxComponent OBB (auto-adapts to standing 90cm AND short-leg 36cm crawlers!)
-            uintptr_t hb = ue5::SafeRead<uintptr_t>(e + ds::kEnemyHitBox);
-            if (ue5::CanRead(hb, ds::kBoxExtent + 24)) {
-                es.boxRot    = ue5::SafeRead<ue5::Quat>(hb + ds::kSceneCompToWorld + 0x00);
-                es.boxCenter = ue5::SafeRead<ue5::Vec3>(hb + ds::kSceneCompToWorld + 0x20);
-                es.boxExtent = ue5::SafeRead<ue5::Vec3>(hb + ds::kBoxExtent);
-            }
-            if (es.boxExtent.z < 5.0 || es.boxExtent.z > 400.0) {
-                es.boxCenter = root;
-                es.boxExtent = { 34.0, 34.0, (double)es.capsuleHH };
-                es.boxRot    = { 0, 0, 0, 1 };
-            }
-
-            // Read 11-part procedural body world coordinates (Part[1]=Head, Part[10]=Chest, Part[0]=Pelvis)
-            auto readPart = [&](int idx, const ue5::Vec3& fallback) -> ue5::Vec3 {
-                ue5::Vec3 p = ue5::SafeRead<ue5::Vec3>(e + ds::kEnemyPartsBase + (uintptr_t)idx * ds::kEnemyPartStride);
-                if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return fallback;
-                // Sanity check: must be within 160cm of enemy root (guards detached/dismembered limb!)
-                if ((p - root).Length() > 160.0) return fallback;
-                return p;
-            };
-            ue5::Vec3 fbHead   = { es.boxCenter.x, es.boxCenter.y, es.boxCenter.z + es.boxExtent.z * 0.72 };
-            ue5::Vec3 fbChest  = { es.boxCenter.x, es.boxCenter.y, es.boxCenter.z + es.boxExtent.z * 0.15 };
-            ue5::Vec3 fbPelvis = { es.boxCenter.x, es.boxCenter.y, es.boxCenter.z - es.boxExtent.z * 0.20 };
-            es.headPos   = readPart(ds::kEnemyPartHead,   fbHead);
-            es.chestPos  = readPart(ds::kEnemyPartChest,  fbChest);
-            es.pelvisPos = readPart(ds::kEnemyPartPelvis, fbPelvis);
-
+            if (!RefreshZEnemyLive(es, refPos)) continue;
             es.kind = ue5::SafeRead<uint8_t>(e + ds::kEnemySpawnInfo + 0x0B);
-            if (es.isShortLeg && C.espShortLegTag) {
-                es.label = T(L"感染者[短腿]", L"感染者[短腿]", L"Crawler");
-            } else {
-                es.label = T(L"感染者", L"感染者", L"Infected");
-            }
+            es.label = EnemyKindLabel(es.kind, es.isShortLeg);
         } else {
-            // Special / Boss actors (ZAmalgam, ZCentipede, ZTurncoat, ZRudolpha, ZMesterStoor)
+            if (!RefreshBossLive(es, refPos)) continue;
             es.hp = 1000.f; es.maxHp = 1000.f;
-            es.boxCenter = root;
-            es.boxExtent = { 60.0, 60.0, 110.0 };
-            es.boxRot    = { 0, 0, 0, 1 };
-            es.headPos   = { root.x, root.y, root.z + 85.0 };
-            es.chestPos  = root;
-            es.pelvisPos = { root.x, root.y, root.z - 35.0 };
-            es.label     = ue5::Utf8ToWide(ue5::GetClassName(e));
+            es.label = BossClassLabel(cls, e);
         }
 
         enemies.push_back(std::move(es));

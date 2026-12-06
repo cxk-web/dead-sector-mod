@@ -174,7 +174,7 @@ static void DrawMenu(Graphics& g, int w, int h) {
         liveEnemyCnt = (int)g_enemySnap.size();
     }
     wchar_t vbuf[64];
-    swprintf(vbuf, 64, T(L"v1.0 UE5  |  目标 %d", L"v1.0 UE5  |  目標 %d", L"v1.0 UE5  |  Targets %d"), liveEnemyCnt);
+    swprintf(vbuf, 64, T(L"v1.1 UE5  |  目标 %d", L"v1.1 UE5  |  目標 %d", L"v1.1 UE5  |  Targets %d"), liveEnemyCnt);
     Text(g, vbuf, RectF(x + mw - 256, y + 6, 232, 50), TextC(), g_fontSB, false, true);
 
     // Header drag trigger (explicitly excluding language capsule)
@@ -336,8 +336,15 @@ static void RenderFrame() {
     g.Clear(Color(0, 0, 0, 0));
     g.SetCompositingMode(CompositingModeSourceOver);
 
+    // Read LIVE camera directly right before projecting ESP (eliminates player-movement ESP drift!)
     ue5::CamView cam{};
-    g_cam.Read(cam);
+    uintptr_t localPC = g_localPCAtom.load(std::memory_order_relaxed);
+    if (!localPC) {
+        std::lock_guard<std::mutex> lk(g_snapMtx);
+        localPC = g_worldSnap.localPC;
+    }
+    if (localPC) cam = ReadCameraLive(localPC, w, h);
+    if (!cam.valid) g_cam.Read(cam);
 
     // Render all 3 mutually independent ESP layers (each gated strictly by its own master toggle!)
     DrawPropESP(g, w, h, cam);
@@ -425,10 +432,17 @@ static DWORD WINAPI WorkerThread(LPVOID) {
         L"DeadSectorModOverlay", L"", WS_POPUP, 0, 0, 100, 100, nullptr, nullptr, g_self, nullptr);
     ShowWindow(g_ov, SW_SHOWNOACTIVATE);
 
-    // Install UE5 Game-Thread Tick hook (ZCharacter::Tick) + Silent Bullet Tracking hook (ServerFire)
-    bool tickOk = InstallGameTickHook();
-    bool fireOk = InstallServerFireHook();
-    LogMsg("Hooks installed: ZCharTick=%d ServerFire=%d", tickOk ? 1 : 0, fireOk ? 1 : 0);
+    // Install all 4 prologue-guarded UE5 hooks:
+    // 1) ZCharacter::Tick (Game Thread jobs, weapon/enemy tuning, fly/noclip, bounds & aspect calibration)
+    // 2) ZWeaponComponent::FireOneShot (True Silent Bullet Tracking BEFORE client raycast!)
+    // 3) ZPlayerState::ApplyDamage (Custom Max HP scaling & bulletproof God Mode)
+    // 4) ZCharacterMovementComponent::GetMaxSpeed (True Walk/Sprint/Crouch/Fly speed multiplier)
+    bool tickOk  = InstallGameTickHook();
+    bool fireOk  = InstallFireOneShotHook();
+    bool dmgOk   = InstallPSApplyDamageHook();
+    bool speedOk = InstallMoveMaxSpeedHook();
+    LogMsg("Hooks installed: ZCharTick=%d FireOneShot=%d PSApplyDmg=%d MoveMaxSpd=%d",
+           tickOk ? 1 : 0, fireOk ? 1 : 0, dmgOk ? 1 : 0, speedOk ? 1 : 0);
 
     ULONGLONG lastScanEnemy = 0, lastScanStatic = 0, lastRender = 0, lastCombat = 0, lastStatLog = 0;
     while (g_running) {
@@ -568,11 +582,13 @@ static DWORD WINAPI WorkerThread(LPVOID) {
             }
         }
 
-        // Combat assist (~60Hz)
+        // Combat assist (~60Hz, reading LIVE camera right before aiming!)
         if (now - lastCombat >= 16) {
             lastCombat = now;
             ue5::CamView cam{};
-            if (g_cam.Read(cam)) {
+            uintptr_t localPC = g_localPCAtom.load(std::memory_order_relaxed);
+            if (localPC && cw > 0 && ch > 0) cam = ReadCameraLive(localPC, cw, ch);
+            if (cam.valid || g_cam.Read(cam)) {
                 TickAimAssist(cam);
                 TickBtIndicator(cam);
             }
@@ -598,10 +614,14 @@ static DWORD WINAPI WorkerThread(LPVOID) {
 
     // 2) Restore inline hooks, sleep to let any in-flight call drain, then free caves
     ue5::RemoveInlineHook(g_charTickHook);
-    ue5::RemoveInlineHook(g_serverFireHook);
+    ue5::RemoveInlineHook(g_fireOneShotHook);
+    ue5::RemoveInlineHook(g_psApplyDamageHook);
+    ue5::RemoveInlineHook(g_moveMaxSpeedHook);
     Sleep(120);
     ue5::FreeInlineHook(g_charTickHook);
-    ue5::FreeInlineHook(g_serverFireHook);
+    ue5::FreeInlineHook(g_fireOneShotHook);
+    ue5::FreeInlineHook(g_psApplyDamageHook);
+    ue5::FreeInlineHook(g_moveMaxSpeedHook);
 
     // 3) Destroy overlay & GDI+
     if (g_ov) { DestroyWindow(g_ov); g_ov = nullptr; }

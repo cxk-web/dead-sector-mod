@@ -43,10 +43,7 @@ inline bool FindBestTarget(const ue5::CamView& cam, float fovPx, int priority, i
                            ue5::Vec3& outWorld, float& outSx, float& outSy) {
     if (!cam.valid) return false;
     std::vector<EnemySnap> snap;
-    {
-        std::lock_guard<std::mutex> lk(g_snapMtx);
-        snap = g_enemySnap;
-    }
+    RefreshEnemiesForFrame(snap, cam.loc);
     if (snap.empty()) return false;
 
     float cx = cam.screenW * 0.5f, cy = cam.screenH * 0.5f;
@@ -74,36 +71,56 @@ inline bool FindBestTarget(const ue5::CamView& cam, float fovPx, int priority, i
     return found;
 }
 
-// Smooth relative mouse assist (called in worker loop at ~60Hz when menu is closed)
+// Smooth damped relative mouse assist (deadzone + fractional accumulator + step clamp — zero overshoot jitter!)
 inline void TickAimAssist(const ue5::CamView& cam) {
+    static float s_remX = 0.f, s_remY = 0.f;
     g_aimHasLock = false;
-    if (!C.aimEnabled || g_menuOpen || !cam.valid) return;
+    if (!C.aimEnabled || g_menuOpen || !cam.valid) { s_remX = s_remY = 0.f; return; }
 
     ue5::Vec3 wp{};
     float sx = 0.f, sy = 0.f;
-    if (!FindBestTarget(cam, C.aimFov, C.aimPriority, C.aimPart, C.aimVisOnly, wp, sx, sy)) return;
+    if (!FindBestTarget(cam, C.aimFov, C.aimPriority, C.aimPart, C.aimVisOnly, wp, sx, sy)) {
+        s_remX = s_remY = 0.f;
+        return;
+    }
 
     g_aimHasLock = true;
     g_aimLockX = sx;
     g_aimLockY = sy;
 
-    if (!IsTriggerActive(C.aimTrigger, C.aimKey)) return;
+    if (!IsTriggerActive(C.aimTrigger, C.aimKey)) { s_remX = s_remY = 0.f; return; }
 
     float dx = sx - cam.screenW * 0.5f;
     float dy = sy - cam.screenH * 0.5f;
-    float gain = 0.08f + (C.aimStrength / 10.f) * 0.52f;
-    int mx = (int)roundf(dx * gain);
-    int my = (int)roundf(dy * gain);
-    if (mx != 0 || my != 0) {
-        INPUT in{};
-        in.type = INPUT_MOUSE;
-        in.mi.dwFlags = MOUSEEVENTF_MOVE;
-        in.mi.dx = mx;
-        in.mi.dy = my;
-        SendInput(1, &in, sizeof(INPUT));
+    float errPx = std::sqrt(dx * dx + dy * dy);
+
+    if (errPx > 2.5f) {
+        // Tuned damped gain (0.04..0.28 across strength 0..10) + adaptive slowdown near target to prevent oscillation
+        float str01 = std::max(0.f, std::min(1.f, C.aimStrength / 10.f));
+        float gain = 0.04f + str01 * str01 * 0.24f;
+        if (errPx < 14.f) gain *= (errPx / 14.f);
+        float stepX = dx * gain + s_remX;
+        float stepY = dy * gain + s_remY;
+        const float kMaxStep = 34.f;
+        stepX = std::max(-kMaxStep, std::min(kMaxStep, stepX));
+        stepY = std::max(-kMaxStep, std::min(kMaxStep, stepY));
+        int mx = (int)truncf(stepX);
+        int my = (int)truncf(stepY);
+        s_remX = stepX - (float)mx;
+        s_remY = stepY - (float)my;
+        if (mx != 0 || my != 0) {
+            INPUT in{};
+            in.type = INPUT_MOUSE;
+            in.mi.dwFlags = MOUSEEVENTF_MOVE;
+            in.mi.dx = mx;
+            in.mi.dy = my;
+            SendInput(1, &in, sizeof(INPUT));
+        }
+    } else {
+        s_remX = s_remY = 0.f;
     }
 
-    if (C.aimAutoFire && std::sqrt(dx * dx + dy * dy) < 18.f) {
+    if (C.aimAutoFire && errPx < 18.f) {
         static ULONGLONG s_lastAuto = 0;
         ULONGLONG now = GetTickCount64();
         if (now - s_lastAuto > 90) {
@@ -129,39 +146,92 @@ inline void TickBtIndicator(const ue5::CamView& cam) {
     }
 }
 
-// ---- Silent Bullet Tracking Hook (ZWeaponComponent::ServerFire_Impl, RVA 0x56D95E0, stealLen=10) ----
-inline ue5::InlineHook g_serverFireHook;
-using ServerFireFn = void(__fastcall*)(void* self, ZShotParam* shot);
+// ---- True Silent Bullet Tracking Hook (ZWeaponComponent::FireOneShot, RVA 0x5A72C50, stealLen=7) ----
+// Redirects startQuat/endQuat BEFORE client ballistic raycast & ZShot.Hits generation, then restores cleanly!
+inline ue5::InlineHook g_fireOneShotHook;
+using FireOneShotFn = void(__fastcall*)(void* self, double fireTime);
 
-inline void __fastcall HookServerFire(void* self, ZShotParam* shot) {
-    if (shot && ue5::CanRead((uintptr_t)shot, sizeof(ZShotParam))) {
-        if (C.noSpread) shot->spread = 0.f;
-        if (C.btEnabled && !g_menuOpen && IsTriggerActive(C.btTrigger, C.btKey)) {
-            bool roll = (C.btChance >= 99.5f) || ((float)(rand() % 100) < C.btChance);
-            ue5::CamView cam{};
-            if (roll && g_cam.Read(cam)) {
-                ue5::Vec3 targetPos{};
-                float sx = 0.f, sy = 0.f;
-                if (FindBestTarget(cam, C.btFov, C.btPriority, C.btPart, C.btVisOnly, targetPos, sx, sy)) {
-                    ue5::Vec3 orig{ (double)shot->origin.x, (double)shot->origin.y, (double)shot->origin.z };
-                    ue5::Vec3 dir = (targetPos - orig).Normalized();
-                    if (dir.Length() > 0.5) {
-                        shot->aim.x = (float)dir.x;
-                        shot->aim.y = (float)dir.y;
-                        shot->aim.z = (float)dir.z;
-                        shot->spread = 0.f;
+inline void __fastcall HookFireOneShot(void* self, double fireTime) {
+    uintptr_t wc = (uintptr_t)self;
+    bool patched = false;
+    ue5::Quat origStartQ{}, origEndQ{}, origDeltaQ{};
+    uint8_t   origHasPrev = 0;
+    int32_t   origRecoilCnt = 0;
+    uintptr_t spreadDef = 0;
+    float     origSpread = 0.f, origAdsSpread = 0.f;
+
+    if (wc == g_localWepAtom.load(std::memory_order_relaxed) &&
+        C.btEnabled && !g_menuOpen && IsTriggerActive(C.btTrigger, C.btKey) &&
+        ue5::CanRead(wc, ds::kWepCompRecoilCnt + 8)) {
+        bool roll = (C.btChance >= 99.5f) || ((float)(rand() % 100) < C.btChance);
+        uintptr_t pc = g_localPCAtom.load(std::memory_order_relaxed);
+        if (roll && pc && g_bw > 0 && g_bh > 0) {
+            ue5::CamView cam = ReadCameraLive(pc, g_bw, g_bh);
+            ue5::Vec3 targetPos{};
+            float sx = 0.f, sy = 0.f;
+            if (cam.valid && FindBestTarget(cam, C.btFov, C.btPriority, C.btPart, C.btVisOnly, targetPos, sx, sy)) {
+                ue5::Vec3 orig = ue5::SafeRead<ue5::Vec3>(wc + ds::kWepCompEndLoc);
+                if (!std::isfinite(orig.x) || (orig.x == 0.0 && orig.y == 0.0 && orig.z == 0.0)) {
+                    orig = ue5::SafeRead<ue5::Vec3>(wc + ds::kWepCompStartLoc);
+                }
+                if (!std::isfinite(orig.x) || (orig.x == 0.0 && orig.y == 0.0 && orig.z == 0.0)) {
+                    orig = cam.loc;
+                }
+                ue5::Vec3 dir = (targetPos - orig).Normalized();
+                if (dir.Length() > 0.5) {
+                    origStartQ    = ue5::SafeRead<ue5::Quat>(wc + ds::kWepCompStartQuat);
+                    origEndQ      = ue5::SafeRead<ue5::Quat>(wc + ds::kWepCompEndQuat);
+                    origDeltaQ    = ue5::SafeRead<ue5::Quat>(wc + ds::kWepCompDeltaQuat);
+                    origHasPrev   = ue5::SafeRead<uint8_t>(wc + ds::kWepCompHasPrev);
+                    origRecoilCnt = ue5::SafeRead<int32_t>(wc + ds::kWepCompRecoilCnt);
+
+                    ue5::Quat qAim = ue5::DirToQuat(dir);
+                    ue5::Quat qId{ 0.0, 0.0, 0.0, 1.0 };
+                    ue5::SafeWrite<ue5::Quat>(wc + ds::kWepCompStartQuat, qAim);
+                    ue5::SafeWrite<ue5::Quat>(wc + ds::kWepCompEndQuat,   qAim);
+                    ue5::SafeWrite<ue5::Quat>(wc + ds::kWepCompDeltaQuat, qId);
+                    ue5::SafeWrite<uint8_t>(wc + ds::kWepCompHasPrev, 0);
+                    ue5::SafeWrite<int32_t>(wc + ds::kWepCompRecoilCnt, 0);
+
+                    // Temporarily zero active weapon spread so bullet hits dead-center
+                    uint8_t curSlot = ue5::SafeRead<uint8_t>(wc + ds::kWepCompCurrentSlot);
+                    uintptr_t loadPtr = ue5::SafeRead<uintptr_t>(wc + ds::kWepCompLoadout);
+                    int32_t   loadCnt = ue5::SafeRead<int32_t>(wc + ds::kWepCompLoadout + 8);
+                    if (loadPtr && curSlot < loadCnt) {
+                        uintptr_t def = ue5::SafeRead<uintptr_t>(loadPtr + (uintptr_t)curSlot * 8);
+                        if (ue5::CanRead(def, ds::kWepDefAdsSpreadScale + 4)) {
+                            spreadDef = def;
+                            origSpread    = ue5::SafeRead<float>(def + ds::kWepDefSpreadRad);
+                            origAdsSpread = ue5::SafeRead<float>(def + ds::kWepDefAdsSpreadScale);
+                            ue5::SafeWrite<float>(def + ds::kWepDefSpreadRad, 0.f);
+                            ue5::SafeWrite<float>(def + ds::kWepDefAdsSpreadScale, 0.f);
+                        }
                     }
+                    patched = true;
                 }
             }
         }
     }
-    ((ServerFireFn)g_serverFireHook.tramp)(self, shot);
+
+    ((FireOneShotFn)g_fireOneShotHook.tramp)(self, fireTime);
+
+    if (patched) {
+        ue5::SafeWrite<ue5::Quat>(wc + ds::kWepCompStartQuat, origStartQ);
+        ue5::SafeWrite<ue5::Quat>(wc + ds::kWepCompEndQuat,   origEndQ);
+        ue5::SafeWrite<ue5::Quat>(wc + ds::kWepCompDeltaQuat, origDeltaQ);
+        ue5::SafeWrite<uint8_t>(wc + ds::kWepCompHasPrev, origHasPrev);
+        ue5::SafeWrite<int32_t>(wc + ds::kWepCompRecoilCnt, origRecoilCnt);
+        if (spreadDef) {
+            ue5::SafeWrite<float>(spreadDef + ds::kWepDefSpreadRad, origSpread);
+            ue5::SafeWrite<float>(spreadDef + ds::kWepDefAdsSpreadScale, origAdsSpread);
+        }
+    }
 }
 
-inline bool InstallServerFireHook() {
+inline bool InstallFireOneShotHook() {
     if (!ue5::g_base) return false;
-    static const uint8_t kPro[6] = { 0x40, 0x55, 0x53, 0x56, 0x41, 0x54 };
-    return ue5::InstallInlineHook(g_serverFireHook, ue5::g_base + ds::kRvaZWeaponServerFire, (void*)&HookServerFire, 10, kPro, sizeof(kPro));
+    static const uint8_t kPro[7] = { 0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x56 };
+    return ue5::InstallInlineHook(g_fireOneShotHook, ue5::g_base + ds::kRvaZWeaponFireOneShot, (void*)&HookFireOneShot, 7, kPro, sizeof(kPro));
 }
 
 } // namespace ds_mod
