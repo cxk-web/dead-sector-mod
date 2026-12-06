@@ -19,6 +19,7 @@ constexpr uintptr_t kRvaPCTickActor            = 0x3CC5330; // void APlayerContr
 constexpr uintptr_t kRvaBodyApplyHit           = 0x4144B70; // void ZEnemyBodyVoxel::ApplyHit(body, hit, params, out, bSim)
 constexpr uintptr_t kRvaZMoveGetMaxSpeed       = 0x534C660; // float ZCharacterMovementComponent::GetMaxSpeed()
 constexpr uintptr_t kRvaZPSApplyDamage         = 0x53D8330; // void ZPlayerState::ApplyDamage(float dmg01, ...)
+constexpr uintptr_t kRvaZPSSetHealth01         = 0x53DB870; // void ZPlayerState::SetHealth01(float newHp01) — ALL 17 damage/heal callers!
 constexpr uintptr_t kRvaZWeaponServerFire      = 0x5A7ED90; // void ZWeaponComponent::ServerFire_Impl(ZShot* shot)
 constexpr uintptr_t kRvaZWeaponFireOneShot     = 0x5A72C50; // void ZWeaponComponent::FireOneShot(double fireTime) — client raycast!
 constexpr uintptr_t kRvaZMetaPickDraft         = 0x57A8880; // bool ZPlayerMetaComponent::ServerPickDraft_Core(int idx, int rev)
@@ -70,6 +71,7 @@ constexpr uint32_t kActorOwner             = 0x0160;
 constexpr uint32_t kActorRole              = 0x0170; // 3 = ROLE_Authority
 constexpr uint32_t kActorRootComp          = 0x01C0;
 
+constexpr uint32_t kSceneBounds            = 0x0118; // FBoxSphereBounds: Origin(Vec3), BoxExtent(Vec3), SphereRadius(double)
 constexpr uint32_t kSceneRelLocation       = 0x0150; // FVector (double x3)
 constexpr uint32_t kSceneRelRotation       = 0x0168; // FRotator (double x3)
 constexpr uint32_t kSceneRelScale          = 0x0180; // FVector (double x3)
@@ -79,6 +81,8 @@ constexpr uint32_t kCapsuleRadius          = 0x0554; // float
 constexpr uint32_t kBoxExtent              = 0x0550; // FVector (double x3) on UBoxComponent / ZHitBoxComponent
 
 // ---- PlayerController / Camera / Character / Movement ----
+constexpr uint32_t kControllerPlayerState  = 0x02C0; // AController::PlayerState (verified CL-15448)
+constexpr uint32_t kPawnPlayerState        = 0x02D8; // APawn::PlayerState (verified CL-15448)
 constexpr uint32_t kPCPlayer               = 0x0358;
 constexpr uint32_t kPCAcknowledgedPawn     = 0x0360;
 constexpr uint32_t kPCMyHUD                = 0x0368;
@@ -146,27 +150,36 @@ constexpr uint32_t kEnemyMaxHPMirror       = 0x196C; // int32 milli-HP mirror ma
 constexpr uint32_t kBodyCurHPOff           = 0x07E8; // CurHP inside BodyState (ZEnemy + 0x900)
 constexpr uint32_t kHitDescPowerOff        = 0x001A; // uint16 Power inside ZVoxelHitDesc (0x4144B70 rdx)
 
-// ---- Boss Direct BodyBox & Rep Offsets (verified live CL-15448) ----
-constexpr uint32_t kAmalgamBodyBox         = 0x0348; // UBoxComponent* (avoids 8 detached ZAmalgamLimb actors 200m away!)
+// ---- Boss Direct BodyBox, Visual Component Arrays & Rep Offsets (verified live CL-15448) ----
+constexpr uint32_t kAmalgamBodyBox         = 0x0348; // UBoxComponent*
+constexpr uint32_t kAmalgamDmcRefs         = 0x0370; // TArray<UDynamicMeshComponent*>
 constexpr uint32_t kAmalgamHp255           = 0x03CC; // uint8 Rep.Hp255 (Rep@0x3C8 + 0x04)
 constexpr uint32_t kAmalgamDead            = 0x0408; // bool  Rep.bDead (Rep@0x3C8 + 0x40)
 constexpr uint32_t kMeatWagonBodyBox       = 0x0350; // UBoxComponent*
+constexpr uint32_t kMeatWagonDmcRefs       = 0x0380; // TArray<UDynamicMeshComponent*>
 constexpr uint32_t kMeatWagonHp255         = 0x0398; // uint8 Rep.Hp255 (Rep@0x398 + 0x00)
 constexpr uint32_t kMeatWagonDead          = 0x039F; // bool  Rep.bDead (Rep@0x398 + 0x07)
 constexpr uint32_t kCentipedeBox           = 0x0338; // UBoxComponent*
+constexpr uint32_t kCentipedeSegments      = 0x0438; // TArray<UObject*>
 constexpr uint32_t kCentipedeDead          = 0x03E2; // bool  Rep.bDead (Rep@0x358 + 0x8A)
 constexpr uint32_t kTurncoatBodyBox        = 0x0358; // UBoxComponent*
+constexpr uint32_t kTurncoatDmcRefs        = 0x0388; // TArray<UDynamicMeshComponent*>
 constexpr uint32_t kTurncoatHp255          = 0x03A8; // uint8 Rep.Hp255 (Rep@0x3A0 + 0x08)
 constexpr uint32_t kTurncoatDead           = 0x03AD; // bool  Rep.bDead (Rep@0x3A0 + 0x0D)
 constexpr uint32_t kMusterBodyBox          = 0x0350; // UBoxComponent*
+constexpr uint32_t kMusterDmcRefs          = 0x0380; // TArray<UDynamicMeshComponent*>
 constexpr uint32_t kMusterHp255            = 0x03A0; // uint8 Rep.Hp255 (Rep@0x398 + 0x08)
 constexpr uint32_t kMusterDead             = 0x03A2; // bool  Rep.bDead (Rep@0x398 + 0x0A)
 constexpr uint32_t kBloodSeedBodyBox       = 0x02D8; // UBoxComponent*
+constexpr uint32_t kBloodSeedDmcRefs       = 0x02E0; // TArray<UDynamicMeshComponent*>
 constexpr uint32_t kBloodSeedHp255         = 0x0308; // uint8 Rep.Hp255 (Rep@0x308 + 0x00)
 constexpr uint32_t kBloodSeedDead          = 0x0309; // bool  Rep.bDead (Rep@0x308 + 0x01)
 constexpr uint32_t kRudolphaBodyBox        = 0x0348; // UBoxComponent*
+constexpr uint32_t kRudolphaDmcRefs        = 0x0370; // TArray<UDynamicMeshComponent*>
 constexpr uint32_t kRudolphaHp255          = 0x0389; // uint8 Rep.Hp255 (Rep@0x388 + 0x01)
 constexpr uint32_t kRudolphaDead           = 0x038B; // bool  Rep.bDead (Rep@0x388 + 0x03)
+constexpr uint32_t kMesterIsms             = 0x0470; // TArray<UInstancedStaticMeshComponent*>
+constexpr uint32_t kMesterWormCaps         = 0x0490; // TArray<UCapsuleComponent*>
 constexpr uint32_t kEnemyPartsTransBase    = 0x2290; // 11 body parts FTransform (Quat@+0, Trans@+0x20, Scale@+0x40), stride 0x100
 constexpr uint32_t kEnemyPartsBase         = 0x22B0; // 11 body parts world positions, stride 0x100 (double x3)
 constexpr uint32_t kEnemyPartStride        = 0x0100;

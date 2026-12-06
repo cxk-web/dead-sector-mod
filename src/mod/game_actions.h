@@ -222,25 +222,33 @@ inline void ApplyWeaponTuningMT(uintptr_t localChar, bool forceRestore = false) 
     }
 }
 
-// ---- Enemy Attribute Tuning & Clear (No Wave / No Loop) ----
-inline void ClearAllEnemiesMT() {
-    if (!ue5::g_base) return;
+// ---- Enemy Attribute Tuning & Clear (Direct PersistentLevel->Actors scan — works every 3s forever!) ----
+inline int ClearAllEnemiesMT() {
+    if (!ue5::g_base || !GCls.clsZEnemy) return 0;
+    uintptr_t world = ue5::GetGWorld();
+    uintptr_t plevel = world ? ue5::SafeRead<uintptr_t>(world + ds::kWorldPersistentLevel) : 0;
+    if (!ue5::CanRead(plevel, ds::kLevelActors + 16)) return 0;
+    uintptr_t actorsPtr = ue5::SafeRead<uintptr_t>(plevel + ds::kLevelActors);
+    int32_t   actorsCnt = ue5::SafeRead<int32_t>(plevel + ds::kLevelActors + 8);
+    if (!actorsPtr || actorsCnt <= 0 || actorsCnt > 65536) return 0;
+
     using ForcedDeathFn = void(__fastcall*)(void*, void*);
     auto forceDie = (ForcedDeathFn)(ue5::g_base + ds::kRvaZEnemyForcedDeath);
-    std::vector<uintptr_t> list;
-    {
-        std::lock_guard<std::mutex> lk(g_snapMtx);
-        for (const auto& e : g_enemySnap) list.push_back(e.actor);
+    int killed = 0;
+    for (int i = 0; i < actorsCnt; ++i) {
+        uintptr_t e = ue5::SafeRead<uintptr_t>(actorsPtr + (uintptr_t)i * 8);
+        if (!e || !ue5::IsLiveUObject(e)) continue;
+        if (!ue5::IsA(e, GCls.clsZEnemy)) continue;
+        uint8_t life = ue5::SafeRead<uint8_t>(e + ds::kEnemyLifeState);
+        if (life != 0 && life != 2) continue;
+        // ForcedDeath (0x515C920) requires LifeState == 0; transition Entering (2) -> Alive (0) first!
+        if (life == 2) ue5::SafeWrite<uint8_t>(e + ds::kEnemyLifeState, 0);
+        ue5::SafeWrite<int32_t>(e + ds::kEnemyCurHP, 0);
+        ue5::SafeWrite<int32_t>(e + ds::kEnemyCurHPMirror, 0);
+        forceDie((void*)e, nullptr);
+        ++killed;
     }
-    for (uintptr_t e : list) {
-        if (!ue5::IsLiveUObject(e)) continue;
-        if (ue5::GetObjClass(e) == GCls.clsZEnemy && ue5::SafeRead<uint8_t>(e + ds::kEnemyLifeState) == 0) {
-            ue5::SafeWrite<int32_t>(e + ds::kEnemyCurHP, 0);
-            ue5::SafeWrite<int32_t>(e + ds::kEnemyCurHPMirror, 0);
-            ue5::SafeWrite<uint8_t>(e + ds::kEnemyForcedDeath, 1);
-            forceDie((void*)e, nullptr);
-        }
-    }
+    return killed;
 }
 
 inline void ApplyEnemyTuningMT(bool forceRestore = false) {
@@ -574,24 +582,69 @@ inline void RefreshBossBoundsMT() {
     g_bossBoundsCache = std::move(fresh);
 }
 
+// ---- Local PlayerState matching helper (never misses even before GameState sync!) ----
+inline bool IsLocalPlayerStatePtr(void* ps) {
+    uintptr_t p = (uintptr_t)ps;
+    if (!p) return false;
+    uintptr_t lps = g_localPSAtom.load(std::memory_order_relaxed);
+    if (lps && p == lps) return true;
+    uintptr_t lpc = g_localPCAtom.load(std::memory_order_relaxed);
+    if (lpc && ue5::CanRead(p, ds::kActorOwner + 8) && ue5::SafeRead<uintptr_t>(p + ds::kActorOwner) == lpc) {
+        g_localPSAtom.store(p, std::memory_order_relaxed);
+        return true;
+    }
+    return false;
+}
+
+inline thread_local bool t_inPSApplyDmg = false;
+
 // ---- ZPlayerState::ApplyDamage Hook (0x53D8330, stealLen=9) — Custom Max HP & Bulletproof God Mode ----
 inline ue5::InlineHook g_psApplyDamageHook;
 using PSApplyDamageFn = void(__fastcall*)(void* self, float dmg01, void* a3, void* a4, void* a5, uint64_t a6);
 
 inline void __fastcall HookPSApplyDamage(void* self, float dmg01, void* a3, void* a4, void* a5, uint64_t a6) {
-    if ((uintptr_t)self == g_localPSAtom.load(std::memory_order_relaxed) && dmg01 > 0.f) {
+    if (IsLocalPlayerStatePtr(self) && dmg01 > 0.f) {
         if (C.godMode) return;
         if (C.useCustomMaxHp && C.customMaxHp >= 10.f) {
             dmg01 *= (100.f / C.customMaxHp);
         }
     }
+    bool prev = t_inPSApplyDmg;
+    t_inPSApplyDmg = true;
     ((PSApplyDamageFn)g_psApplyDamageHook.tramp)(self, dmg01, a3, a4, a5, a6);
+    t_inPSApplyDmg = prev;
 }
 
 inline bool InstallPSApplyDamageHook() {
     if (!ue5::g_base) return false;
     static const uint8_t kPro[9] = { 0xF3, 0x0F, 0x11, 0x4C, 0x24, 0x10, 0x53, 0x41, 0x54 };
     return ue5::InstallInlineHook(g_psApplyDamageHook, ue5::g_base + ds::kRvaZPSApplyDamage, (void*)&HookPSApplyDamage, 9, kPro, sizeof(kPro));
+}
+
+// ---- ZPlayerState::SetHealth01 Hook (0x53DB870, stealLen=10) — Catches ALL 15 direct Boss/Hazard HP drops! ----
+inline ue5::InlineHook g_psSetHealth01Hook;
+using PSSetHealth01Fn = void(__fastcall*)(void* self, float newHp01);
+
+inline void __fastcall HookPSSetHealth01(void* self, float newHp01) {
+    if (!t_inPSApplyDmg && IsLocalPlayerStatePtr(self)) {
+        float curHp01 = ue5::SafeRead<float>((uintptr_t)self + ds::kPSHealth01);
+        if (newHp01 < curHp01) {
+            if (C.godMode) {
+                newHp01 = std::max(curHp01, 1.f);
+            } else if (C.useCustomMaxHp && C.customMaxHp >= 10.f) {
+                float delta = curHp01 - newHp01;
+                newHp01 = curHp01 - delta * (100.f / C.customMaxHp);
+                if (newHp01 < 0.f) newHp01 = 0.f;
+            }
+        }
+    }
+    ((PSSetHealth01Fn)g_psSetHealth01Hook.tramp)(self, newHp01);
+}
+
+inline bool InstallPSSetHealth01Hook() {
+    if (!ue5::g_base) return false;
+    static const uint8_t kPro[10] = { 0x80, 0xB9, 0x70, 0x01, 0x00, 0x00, 0x03, 0x0F, 0x57, 0xC0 };
+    return ue5::InstallInlineHook(g_psSetHealth01Hook, ue5::g_base + ds::kRvaZPSSetHealth01, (void*)&HookPSSetHealth01, 10, kPro, sizeof(kPro));
 }
 
 // ---- ZCharacterMovementComponent::GetMaxSpeed Hook (0x534C660, stealLen=6) — True Walk/Sprint/Crouch/Fly Speed ----
@@ -725,8 +778,10 @@ inline void __fastcall HookZCharTick(void* self, float dt) {
     g_mtTickCount.fetch_add(1, std::memory_order_relaxed);
 
     // Publish authoritative local pointers for movement, damage, and fire hooks
+    uintptr_t directPS = ue5::SafeRead<uintptr_t>(ws.localChar + ds::kPawnPlayerState);
+    if (!ue5::IsLiveUObject(directPS)) directPS = ws.localPS;
     g_localPCAtom.store(ws.localPC, std::memory_order_relaxed);
-    g_localPSAtom.store(ws.localPS, std::memory_order_relaxed);
+    g_localPSAtom.store(directPS, std::memory_order_relaxed);
     g_localMoveAtom.store(ue5::SafeRead<uintptr_t>(ws.localChar + ds::kCharMovement), std::memory_order_relaxed);
     g_localWepAtom.store(ue5::SafeRead<uintptr_t>(ws.localChar + ds::kCharWeaponComp), std::memory_order_relaxed);
 
@@ -757,7 +812,9 @@ inline void __fastcall HookZCharTick(void* self, float dt) {
         s_lastEnemyTune = now;
         ApplyEnemyTuningMT(false);
     }
-    if (C.autoClear && now - s_lastAutoClear >= 3000) {
+    if (!C.autoClear) {
+        s_lastAutoClear = 0;
+    } else if (now - s_lastAutoClear >= 3000) {
         s_lastAutoClear = now;
         ClearAllEnemiesMT();
     }

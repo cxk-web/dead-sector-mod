@@ -272,7 +272,6 @@ inline bool RefreshZEnemyLive(EnemySnap& es, const ue5::Vec3& refPos) {
     uint8_t life = ue5::SafeRead<uint8_t>(e + ds::kEnemyLifeState);
     if (life != 0 && life != 2) return false;
     if (ue5::SafeRead<uint8_t>(e + ds::kEnemyDeathMode) != 0) return false;
-    if (ue5::SafeRead<uint8_t>(e + ds::kEnemyForcedDeath) != 0) return false;
     int32_t curMhp = ue5::SafeRead<int32_t>(e + ds::kEnemyCurHP);
     if (curMhp <= 0) return false;
 
@@ -334,32 +333,50 @@ inline bool RefreshZEnemyLive(EnemySnap& es, const ue5::Vec3& refPos) {
     return true;
 }
 
-// Live-refresh a Boss/Special actor's world position, real BodyBox OBB, bDead & Hp255!
+// Helper: read a USceneComponent's world-space FBoxSphereBounds (+0x118) with strict sanity bounds
+inline bool ReadSceneCompBoundsSafe(uintptr_t comp, const ue5::Vec3& refRoot, double maxDistFromRoot,
+                                    ue5::Vec3& outMin, ue5::Vec3& outMax) {
+    if (!ue5::CanRead(comp, ds::kSceneBounds + 56)) return false;
+    ue5::Vec3 org = ue5::SafeRead<ue5::Vec3>(comp + ds::kSceneBounds + 0x00);
+    ue5::Vec3 ext = ue5::SafeRead<ue5::Vec3>(comp + ds::kSceneBounds + 0x18);
+    if (!std::isfinite(org.x) || !std::isfinite(org.y) || !std::isfinite(org.z)) return false;
+    if (!std::isfinite(ext.x) || !std::isfinite(ext.y) || !std::isfinite(ext.z)) return false;
+    if (ext.x < 0.0 || ext.y < 0.0 || ext.z < 0.0) return false;
+    double maxE = std::max(ext.x, std::max(ext.y, ext.z));
+    if (maxE < 4.0 || maxE > 380.0) return false;
+    if ((org - refRoot).Length() > maxDistFromRoot) return false;
+    outMin = { org.x - ext.x, org.y - ext.y, org.z - ext.z };
+    outMax = { org.x + ext.x, org.y + ext.y, org.z + ext.z };
+    return true;
+}
+
+// Live-refresh a Boss/Special actor via live visual mesh Bounds union (DmcRefs/WormCaps/Isms/Segments) + BodyBox fallback!
 inline bool RefreshBossLive(EnemySnap& es, const ue5::Vec3& refPos) {
     uintptr_t e = es.actor;
     if (!ue5::CanRead(e, ds::kActorRootComp + 8)) return false;
     if ((ue5::SafeRead<uint8_t>(e + ds::kActorFlags60) & 0x80) != 0) return false;
 
     uintptr_t cls = ue5::GetObjClass(e);
-    uint32_t boxOff = 0, hpOff = 0, deadOff = 0;
-    if (cls == GCls.clsZAmalgam)       { boxOff = ds::kAmalgamBodyBox;   hpOff = ds::kAmalgamHp255;   deadOff = ds::kAmalgamDead; }
-    else if (cls == GCls.clsZMeatWagon){ boxOff = ds::kMeatWagonBodyBox; hpOff = ds::kMeatWagonHp255; deadOff = ds::kMeatWagonDead; }
-    else if (cls == GCls.clsZCentipede){ boxOff = ds::kCentipedeBox;     hpOff = 0;                   deadOff = ds::kCentipedeDead; }
-    else if (cls == GCls.clsZTurncoat) { boxOff = ds::kTurncoatBodyBox;  hpOff = ds::kTurncoatHp255;  deadOff = ds::kTurncoatDead; }
-    else if (cls == GCls.clsZMuster)   { boxOff = ds::kMusterBodyBox;    hpOff = ds::kMusterHp255;    deadOff = ds::kMusterDead; }
-    else if (cls == GCls.clsZBloodSeed){ boxOff = ds::kBloodSeedBodyBox; hpOff = ds::kBloodSeedHp255; deadOff = ds::kBloodSeedDead; }
-    else if (cls == GCls.clsZRudolpha) { boxOff = ds::kRudolphaBodyBox;  hpOff = ds::kRudolphaHp255;  deadOff = ds::kRudolphaDead; }
+    uint32_t boxOff = 0, arrOff1 = 0, arrOff2 = 0, hpOff = 0, deadOff = 0;
+    bool arrMayBeActors = false;
+    if (cls == GCls.clsZAmalgam)         { boxOff = ds::kAmalgamBodyBox;   arrOff1 = ds::kAmalgamDmcRefs;    hpOff = ds::kAmalgamHp255;   deadOff = ds::kAmalgamDead; }
+    else if (cls == GCls.clsZMeatWagon)  { boxOff = ds::kMeatWagonBodyBox; arrOff1 = ds::kMeatWagonDmcRefs;  hpOff = ds::kMeatWagonHp255; deadOff = ds::kMeatWagonDead; }
+    else if (cls == GCls.clsZCentipede)  { boxOff = ds::kCentipedeBox;     arrOff1 = ds::kCentipedeSegments; arrMayBeActors = true;       deadOff = ds::kCentipedeDead; }
+    else if (cls == GCls.clsZTurncoat)   { boxOff = ds::kTurncoatBodyBox;  arrOff1 = ds::kTurncoatDmcRefs;   hpOff = ds::kTurncoatHp255;  deadOff = ds::kTurncoatDead; }
+    else if (cls == GCls.clsZMuster)     { boxOff = ds::kMusterBodyBox;    arrOff1 = ds::kMusterDmcRefs;     hpOff = ds::kMusterHp255;    deadOff = ds::kMusterDead; }
+    else if (cls == GCls.clsZBloodSeed)  { boxOff = ds::kBloodSeedBodyBox; arrOff1 = ds::kBloodSeedDmcRefs;  hpOff = ds::kBloodSeedHp255; deadOff = ds::kBloodSeedDead; }
+    else if (cls == GCls.clsZRudolpha)   { boxOff = ds::kRudolphaBodyBox;  arrOff1 = ds::kRudolphaDmcRefs;   hpOff = ds::kRudolphaHp255;  deadOff = ds::kRudolphaDead; }
+    else if (cls == GCls.clsZMesterStoor){ arrOff1 = ds::kMesterWormCaps;  arrOff2 = ds::kMesterIsms; }
 
-    // Skip dead bosses immediately!
+    // Skip dead bosses strictly via bDead!
     if (deadOff && ue5::CanRead(e, deadOff + 1) && ue5::SafeRead<uint8_t>(e + deadOff) != 0) return false;
 
-    // Read real Hp255 (0..255 -> 0..100%)
+    // Read real Hp255 (0..255 -> 0..100%; do not drop live bosses whose Hp255 hasn't replicated yet)
     if (hpOff && ue5::CanRead(e, hpOff + 1)) {
         uint8_t hp255 = ue5::SafeRead<uint8_t>(e + hpOff);
-        if (hp255 == 0) return false;
-        es.hp = (float)hp255 * (100.f / 255.f);
+        es.hp = (hp255 > 0) ? ((float)hp255 * (100.f / 255.f)) : 100.f;
         es.maxHp = 100.f;
-    } else if (es.maxHp <= 1.f) {
+    } else {
         es.hp = 100.f;
         es.maxHp = 100.f;
     }
@@ -370,34 +387,80 @@ inline bool RefreshBossLive(EnemySnap& es, const ue5::Vec3& refPos) {
     es.rootPos = root;
     es.distM = (float)((root - refPos).Length() * 0.01);
 
-    // 1) Preferred: direct live BodyBox/Box UBoxComponent OBB (100% tight, immune to detached ZAmalgamLimb child actors 200m away!)
+    // 1) Preferred: union live world-space USceneComponent::Bounds (+0x118) of the Boss's own visual mesh components!
+    // Wraps full height/width of ZMuster/ZTurncoat/ZRudolpha/ZMeatWagon/ZAmalgam/ZCentipede/ZMesterStoor
+    // while strictly rejecting detached child limbs > 450cm away!
     bool gotBox = false;
-    if (boxOff && ue5::CanRead(e, boxOff + 8)) {
-        uintptr_t bx = ue5::SafeRead<uintptr_t>(e + boxOff);
-        if (ue5::CanRead(bx, ds::kBoxExtent + 24)) {
-            ue5::Quat q  = ue5::SafeRead<ue5::Quat>(bx + ds::kSceneCompToWorld + 0x00);
-            ue5::Vec3 c  = ue5::SafeRead<ue5::Vec3>(bx + ds::kSceneCompToWorld + 0x20);
-            ue5::Vec3 sc = ue5::SafeRead<ue5::Vec3>(bx + ds::kSceneCompToWorld + 0x40);
-            ue5::Vec3 ex = ue5::SafeRead<ue5::Vec3>(bx + ds::kBoxExtent);
-            double sx = (std::isfinite(sc.x) && std::fabs(sc.x) > 0.05 && std::fabs(sc.x) < 25.0) ? std::fabs(sc.x) : 1.0;
-            double sy = (std::isfinite(sc.y) && std::fabs(sc.y) > 0.05 && std::fabs(sc.y) < 25.0) ? std::fabs(sc.y) : 1.0;
-            double sz = (std::isfinite(sc.z) && std::fabs(sc.z) > 0.05 && std::fabs(sc.z) < 25.0) ? std::fabs(sc.z) : 1.0;
-            ue5::Vec3 scaled{ ex.x * sx, ex.y * sy, ex.z * sz };
-            if (std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) &&
-                scaled.x >= 8.0 && scaled.x <= 400.0 &&
-                scaled.y >= 8.0 && scaled.y <= 400.0 &&
-                scaled.z >= 8.0 && scaled.z <= 400.0) {
-                es.boxCenter = c;
-                es.boxExtent = scaled;
-                es.boxRot    = q;
-                es.headPos   = { c.x, c.y, c.z + scaled.z * 0.45 };
-                es.chestPos  = c;
-                es.pelvisPos = { c.x, c.y, c.z - scaled.z * 0.25 };
-                gotBox = true;
+    {
+        ue5::Vec3 uMin{ 1e12, 1e12, 1e12 }, uMax{ -1e12, -1e12, -1e12 };
+        int hits = 0;
+        auto scanArr = [&](uint32_t arrOff) {
+            if (!arrOff || !ue5::CanRead(e, arrOff + 12)) return;
+            uintptr_t ptr = ue5::SafeRead<uintptr_t>(e + arrOff);
+            int32_t cnt   = ue5::SafeRead<int32_t>(e + arrOff + 8);
+            if (!ptr || cnt <= 0 || cnt > 128) return;
+            int lim = std::min(cnt, 32);
+            for (int i = 0; i < lim; ++i) {
+                uintptr_t obj = ue5::SafeRead<uintptr_t>(ptr + (uintptr_t)i * 8);
+                if (!obj || !ue5::IsLiveUObject(obj)) continue;
+                uintptr_t comp = obj;
+                if (arrMayBeActors && ue5::CanRead(obj, ds::kActorRootComp + 8)) {
+                    uintptr_t rc = ue5::SafeRead<uintptr_t>(obj + ds::kActorRootComp);
+                    if (rc && ue5::CanRead(rc, ds::kSceneBounds + 56)) comp = rc;
+                }
+                ue5::Vec3 cMin{}, cMax{};
+                if (ReadSceneCompBoundsSafe(comp, root, 450.0, cMin, cMax)) {
+                    if (cMin.x < uMin.x) uMin.x = cMin.x;
+                    if (cMin.y < uMin.y) uMin.y = cMin.y;
+                    if (cMin.z < uMin.z) uMin.z = cMin.z;
+                    if (cMax.x > uMax.x) uMax.x = cMax.x;
+                    if (cMax.y > uMax.y) uMax.y = cMax.y;
+                    if (cMax.z > uMax.z) uMax.z = cMax.z;
+                    ++hits;
+                }
             }
+        };
+        scanArr(arrOff1);
+        scanArr(arrOff2);
+        if (hits > 0) {
+            ue5::Vec3 c{ (uMin.x + uMax.x) * 0.5, (uMin.y + uMax.y) * 0.5, (uMin.z + uMax.z) * 0.5 };
+            ue5::Vec3 ex{
+                std::max(18.0, std::min(420.0, (uMax.x - uMin.x) * 0.5)),
+                std::max(18.0, std::min(420.0, (uMax.y - uMin.y) * 0.5)),
+                std::max(18.0, std::min(420.0, (uMax.z - uMin.z) * 0.5))
+            };
+            es.boxCenter = c;
+            es.boxExtent = ex;
+            es.boxRot    = { 0, 0, 0, 1 };
+            es.headPos   = { c.x, c.y, c.z + ex.z * 0.45 };
+            es.chestPos  = c;
+            es.pelvisPos = { c.x, c.y, c.z - ex.z * 0.25 };
+            gotBox = true;
         }
     }
 
+    // 2) Fallback: Boss's own BodyBox world-space Bounds (+0x118) or scaled BoxExtent
+    if (!gotBox && boxOff && ue5::CanRead(e, boxOff + 8)) {
+        uintptr_t bx = ue5::SafeRead<uintptr_t>(e + boxOff);
+        ue5::Vec3 cMin{}, cMax{};
+        if (ReadSceneCompBoundsSafe(bx, root, 450.0, cMin, cMax)) {
+            ue5::Vec3 c{ (cMin.x + cMax.x) * 0.5, (cMin.y + cMax.y) * 0.5, (cMin.z + cMax.z) * 0.5 };
+            ue5::Vec3 ex{
+                std::max(18.0, std::min(380.0, (cMax.x - cMin.x) * 0.5)),
+                std::max(18.0, std::min(380.0, (cMax.y - cMin.y) * 0.5)),
+                std::max(18.0, std::min(380.0, (cMax.z - cMin.z) * 0.5))
+            };
+            es.boxCenter = c;
+            es.boxExtent = ex;
+            es.boxRot    = { 0, 0, 0, 1 };
+            es.headPos   = { c.x, c.y, c.z + ex.z * 0.45 };
+            es.chestPos  = c;
+            es.pelvisPos = { c.x, c.y, c.z - ex.z * 0.25 };
+            gotBox = true;
+        }
+    }
+
+    // 3) Final fallback: clamped Game-Thread GetActorBounds(true, ..., false) or safe default
     if (!gotBox) {
         CachedBounds cb{};
         {
@@ -553,6 +616,20 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
         if (ue5::IsLiveUObject(pawn) && ue5::IsA(pawn, GCls.clsZCharacter)) {
             ws.localChar = pawn;
             ws.inMatch = true;
+            // Read local ZPlayerState directly from APawn::PlayerState (+0x2D8) — never depends on GameState!
+            uintptr_t pps = ue5::SafeRead<uintptr_t>(pawn + ds::kPawnPlayerState);
+            if (ue5::IsLiveUObject(pps)) ws.localPS = pps;
+        }
+        if (!ws.localPS) {
+            uintptr_t cps = ue5::SafeRead<uintptr_t>(ws.localPC + ds::kControllerPlayerState);
+            if (ue5::IsLiveUObject(cps)) ws.localPS = cps;
+        }
+        if (ws.localPS) {
+            ws.points = ue5::SafeRead<int32_t>(ws.localPS + ds::kPSPoints);
+            float hp01 = ue5::SafeRead<float>(ws.localPS + ds::kPSHealth01);
+            float effMax = C.useCustomMaxHp ? std::max(10.f, C.customMaxHp) : 100.f;
+            ws.maxHp = effMax;
+            ws.hp = std::max(0.f, std::min(1.f, hp01)) * effMax;
         }
     }
 

@@ -224,14 +224,18 @@ inline int RegisterRow(int kind, bool* b, float* f, float lo, float hi) {
     return idx;
 }
 
-inline void CommitNumericEdit() {
-    if (!g_editFloatPtr) return;
-    if (!g_editBuf.empty()) {
-        float nv = (float)atof(g_editBuf.c_str());
+inline void ApplyLiveNumericBuf() {
+    if (!g_editFloatPtr || g_editBuf.empty()) return;
+    char* endp = nullptr;
+    float nv = strtof(g_editBuf.c_str(), &endp);
+    if (endp != g_editBuf.c_str() && std::isfinite(nv)) {
         if (nv < g_editLo) nv = g_editLo;
         if (nv > g_editHi) nv = g_editHi;
         *g_editFloatPtr = nv;
     }
+}
+inline void CommitNumericEdit() {
+    ApplyLiveNumericBuf();
     g_editFloatPtr = nullptr;
     g_editBuf.clear();
 }

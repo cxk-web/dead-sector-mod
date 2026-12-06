@@ -555,7 +555,11 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         SectionTitle(g, x, y, w, T(L"玩家生存与属性", L"玩家生存與屬性", L"Player Status")); y += 34.f;
         Toggle(g, x, y, w, T(L"无敌模式 (God Mode)", L"無敵模式 (God Mode)", L"God Mode"), &C.godMode); y += 44.f;
         Toggle(g, x, y, w, T(L"启用自定义最大血量", L"啟用自訂最大血量", L"Enable Custom Max HP"), &C.useCustomMaxHp); y += 44.f;
-        NumericInputReset(g, x, y, w, T(L"自定义最大血量", L"自訂最大血量", L"Custom Max HP"), &C.customMaxHp, 10.f, 999999.f, 110.f, L""); y += 54.f;
+        float prevMaxHp = C.customMaxHp;
+        NumericInputReset(g, x, y, w, T(L"自定义最大血量", L"自訂最大血量", L"Custom Max HP"), &C.customMaxHp, 10.f, 999999.f, 100.f, L""); y += 54.f;
+        if (g_editFloatPtr == &C.customMaxHp && fabsf(C.customMaxHp - prevMaxHp) > 0.01f) {
+            C.useCustomMaxHp = true;
+        }
         SliderReset(g, x, y, w, T(L"玩家移速倍率", L"玩家移速倍率", L"Move Speed Mul"), &C.playerSpeedMul, 1.f, 20.f, L"x%.2f", 1.f); y += 54.f;
         Toggle(g, x, y, w, T(L"无限点数（关闭自动还原）", L"無限點數（關閉自動還原）", L"Infinite Points (Reversible)"), &C.infPoints); y += 48.f;
         if (Button(g, x, y, w, T(L"+10,000 点数", L"+10,000 點數", L"+10,000 Points"))) {

@@ -134,7 +134,7 @@ static void DrawMenu(Graphics& g, int w, int h) {
         liveEnemyCnt = (int)g_enemySnap.size();
     }
     wchar_t vbuf[64];
-    swprintf(vbuf, 64, T(L"v1.2 UE5  |  目标 %d", L"v1.2 UE5  |  目標 %d", L"v1.2 UE5  |  Targets %d"), liveEnemyCnt);
+    swprintf(vbuf, 64, T(L"v1.3 UE5  |  目标 %d", L"v1.3 UE5  |  目標 %d", L"v1.3 UE5  |  Targets %d"), liveEnemyCnt);
     Text(g, vbuf, RectF(x + mw - 256, y + 6, 232, 50), TextC(), g_fontSB, false, true);
 
     // Header drag trigger (explicitly excluding language capsule)
@@ -388,21 +388,23 @@ static DWORD WINAPI WorkerThread(LPVOID) {
         L"DeadSectorModOverlay", L"", WS_POPUP, 0, 0, 100, 100, nullptr, nullptr, g_self, nullptr);
     ShowWindow(g_ov, SW_SHOWNOACTIVATE);
 
-    // Install all 6 prologue-guarded UE5 hooks:
-    // 1) ZCharacter::Tick (Game Thread gameplay tuning, fly/noclip, bounds & aspect calibration)
+    // Install all 7 prologue-guarded UE5 hooks:
+    // 1) ZCharacter::Tick (Game Thread gameplay tuning, auto-clear, fly/noclip, bounds & aspect calibration)
     // 2) APlayerController::TickActor (Non-pausing Game Thread job drain — instant Field Upgrades even under ESC!)
     // 3) ZWeaponComponent::FireOneShot (True Silent Bullet Tracking BEFORE client raycast!)
     // 4) ZPlayerState::ApplyDamage (Custom Max HP scaling & bulletproof God Mode)
-    // 5) ZCharacterMovementComponent::GetMaxSpeed (True Walk/Sprint/Crouch/Fly speed multiplier)
-    // 6) ZEnemyBodyVoxel::ApplyHit (True Enemy HP Multiplier & One-Hit Kill across Body HP + Part HP + Voxel Carving)
+    // 5) ZPlayerState::SetHealth01 (Catches ALL direct Boss/Hazard HP drops for Custom Max HP & God Mode!)
+    // 6) ZCharacterMovementComponent::GetMaxSpeed (True Walk/Sprint/Crouch/Fly speed multiplier)
+    // 7) ZEnemyBodyVoxel::ApplyHit (True Enemy HP Multiplier & One-Hit Kill across Body HP + Part HP + Voxel Carving)
     bool tickOk  = InstallGameTickHook();
     bool pcOk    = InstallPCTickHook();
     bool fireOk  = InstallFireOneShotHook();
     bool dmgOk   = InstallPSApplyDamageHook();
+    bool hp01Ok  = InstallPSSetHealth01Hook();
     bool speedOk = InstallMoveMaxSpeedHook();
     bool bodyOk  = InstallBodyApplyHitHook();
-    LogMsg("Hooks installed: ZCharTick=%d PCTick=%d FireOneShot=%d PSApplyDmg=%d MoveMaxSpd=%d BodyHit=%d",
-           tickOk ? 1 : 0, pcOk ? 1 : 0, fireOk ? 1 : 0, dmgOk ? 1 : 0, speedOk ? 1 : 0, bodyOk ? 1 : 0);
+    LogMsg("Hooks installed: ZCharTick=%d PCTick=%d FireOneShot=%d PSApplyDmg=%d PSSetHp01=%d MoveMaxSpd=%d BodyHit=%d",
+           tickOk ? 1 : 0, pcOk ? 1 : 0, fireOk ? 1 : 0, dmgOk ? 1 : 0, hp01Ok ? 1 : 0, speedOk ? 1 : 0, bodyOk ? 1 : 0);
 
     ULONGLONG lastScanEnemy = 0, lastScanStatic = 0, lastRender = 0, lastCombat = 0, lastStatLog = 0;
     while (g_running) {
@@ -499,12 +501,11 @@ static DWORD WINAPI WorkerThread(LPVOID) {
                     g_keyPrev[vk] = nk; return fire;
                 };
                 for (int d = 0; d <= 9; ++d) {
-                    if ((edge('0' + d) || edge(VK_NUMPAD0 + d)) && g_editBuf.size() < 12) { g_editBuf.push_back((char)('0' + d)); forceRender = true; }
+                    if ((edge('0' + d) || edge(VK_NUMPAD0 + d)) && g_editBuf.size() < 12) { g_editBuf.push_back((char)('0' + d)); ApplyLiveNumericBuf(); forceRender = true; }
                 }
-                if ((edge(VK_OEM_PERIOD) || edge(VK_DECIMAL)) && g_editBuf.find('.') == std::string::npos && g_editBuf.size() < 12) { g_editBuf.push_back('.'); forceRender = true; }
-                if (edge(VK_BACK) && !g_editBuf.empty()) { g_editBuf.pop_back(); forceRender = true; }
-                if (edge(VK_RETURN)) { CommitNumericEdit(); forceRender = true; }
-                if (edge(VK_ESCAPE)) { CancelNumericEdit(); forceRender = true; }
+                if ((edge(VK_OEM_PERIOD) || edge(VK_DECIMAL)) && g_editBuf.find('.') == std::string::npos && g_editBuf.size() < 12) { g_editBuf.push_back('.'); ApplyLiveNumericBuf(); forceRender = true; }
+                if (edge(VK_BACK) && !g_editBuf.empty()) { g_editBuf.pop_back(); ApplyLiveNumericBuf(); forceRender = true; }
+                if (edge(VK_RETURN) || edge(VK_ESCAPE)) { CommitNumericEdit(); forceRender = true; }
             }
         }
 
@@ -570,6 +571,7 @@ static DWORD WINAPI WorkerThread(LPVOID) {
     ue5::RemoveInlineHook(g_pcTickHook);
     ue5::RemoveInlineHook(g_fireOneShotHook);
     ue5::RemoveInlineHook(g_psApplyDamageHook);
+    ue5::RemoveInlineHook(g_psSetHealth01Hook);
     ue5::RemoveInlineHook(g_moveMaxSpeedHook);
     ue5::RemoveInlineHook(g_bodyApplyHitHook);
     Sleep(120);
@@ -577,6 +579,7 @@ static DWORD WINAPI WorkerThread(LPVOID) {
     ue5::FreeInlineHook(g_pcTickHook);
     ue5::FreeInlineHook(g_fireOneShotHook);
     ue5::FreeInlineHook(g_psApplyDamageHook);
+    ue5::FreeInlineHook(g_psSetHealth01Hook);
     ue5::FreeInlineHook(g_moveMaxSpeedHook);
     ue5::FreeInlineHook(g_bodyApplyHitHook);
 
