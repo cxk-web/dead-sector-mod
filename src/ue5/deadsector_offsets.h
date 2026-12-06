@@ -2,31 +2,29 @@
 #include <cstdint>
 
 // Verified against DeadSectorDemo-Win64-Shipping.exe
-// Size: 144,729,600 bytes | Version: ++Milo+milo_main-CL-14783 (2026-12-06)
+// Size: 152,339,968 bytes | Version: ++Milo+milo_main-CL-15448 (2026-12-06 14:21:01)
 namespace ds {
 
 // ---- Global RVAs ----
-constexpr uintptr_t kRvaGNamesBlocks      = 0x82EAA90; // FNamePool.Entries.Blocks[0]
-constexpr uintptr_t kRvaGObjects          = 0x83B8AA0; // FUObjectArray.ObjObjects (FChunkedFixedUObjectArray)
-constexpr uintptr_t kRvaGWorld            = 0x8542DA8; // UWorld* GWorld
-constexpr uintptr_t kRvaProcessEvent      = 0x12661A0; // UObject::ProcessEvent (VTable index 72 / +0x240)
-constexpr uintptr_t kRvaCheatShippingFlag = 0x85872F4; // uint8 bIsShipping checked by ZCheatComponent guard (0x4E49800)
+constexpr uintptr_t kRvaGNamesBlocks      = 0x89E9DD0; // FNamePool.Entries.Blocks[0]
+constexpr uintptr_t kRvaGObjects          = 0x8AB8220; // FUObjectArray.ObjObjects (FChunkedFixedUObjectArray)
+constexpr uintptr_t kRvaGWorld            = 0x8C442C8; // UWorld* GWorld
+constexpr uintptr_t kRvaProcessEvent      = 0x1299DC0; // UObject::ProcessEvent (VTable index 72 / +0x240)
+constexpr uintptr_t kRvaCheatShippingFlag = 0x8C8AE04; // uint8 bIsShipping checked by ZCheatComponent guard (0x50EAD80)
 
 // ---- Key Native Function RVAs ----
-constexpr uintptr_t kRvaZEnemyForcedDeath      = 0x4EB35D0; // void ZEnemy::ForcedDeath(void* cause)
-constexpr uintptr_t kRvaZEnemyTick             = 0x4EDD2B0; // void ZEnemy::Tick(float dt)
-constexpr uintptr_t kRvaZCharTick              = 0x5080910; // void ZCharacter::Tick(float dt)
-constexpr uintptr_t kRvaZWeaponServerFire      = 0x56D95E0; // void ZWeaponComponent::ServerFire_Impl(ZShot* shot)
-constexpr uintptr_t kRvaZWeaponTryFireOnce     = 0x56E9B20; // bool ZWeaponComponent::TryFireOnce()
-constexpr uintptr_t kRvaZMetaPickDraft         = 0x547B730; // void ZPlayerMetaComponent::ServerPickDraft_Impl(int idx, int rev)
-constexpr uintptr_t kRvaZMetaLookupUpgradeRow  = 0x3FD1D10; // const ZFieldUpgradeRow* LookupUpgradeRow(uint8 id)
-constexpr uintptr_t kRvaZMetaApplyUpgradeRow   = 0x3FC7E40; // void ApplyUpgradeRow(void* modStats, const ZFieldUpgradeRow* row)
-constexpr uintptr_t kRvaZMetaRefreshMods       = 0x5468E90; // void ZPlayerMetaComponent::RefreshAndRep()
-constexpr uintptr_t kRvaZMetaOfferDraft        = 0x547FBD0; // void ZPlayerMetaComponent::OfferDraft(int round)
-constexpr uintptr_t kRvaZCheatSetHealth        = 0x50B8820; // ZCheatComponent::ServerSetHealth_Impl(bool bOn, int tag)
-constexpr uintptr_t kRvaZCheatSetAmmo          = 0x50B82B0; // ZCheatComponent::ServerSetAmmo_Impl(bool bOn, int tag)
-constexpr uintptr_t kRvaZCheatSpawn            = 0x50B8DA0; // ZCheatComponent::ServerSpawn_Impl(FName id, int tag)
-constexpr uintptr_t kRvaZCheatGive             = 0x50B78F0; // ZCheatComponent::ServerGive_Impl(FName id, int tag)
+constexpr uintptr_t kRvaZEnemyForcedDeath      = 0x515C920; // void ZEnemy::ForcedDeath(void* cause)
+constexpr uintptr_t kRvaZCharTick              = 0x5369480; // void ZCharacter::Tick(float dt)
+constexpr uintptr_t kRvaZWeaponServerFire      = 0x5A7ED90; // void ZWeaponComponent::ServerFire_Impl(ZShot* shot)
+constexpr uintptr_t kRvaZMetaPickDraft         = 0x57A8880; // void ZPlayerMetaComponent::ServerPickDraft_Impl(int idx, int rev)
+constexpr uintptr_t kRvaZMetaLookupUpgradeRow  = 0x41D15B0; // const ZFieldUpgradeRow* LookupUpgradeRow(uint8 id)
+constexpr uintptr_t kRvaZMetaApplyUpgradeRow   = 0x41CF280; // void ApplyUpgradeRow(void* modStats, const ZFieldUpgradeRow* row)
+constexpr uintptr_t kRvaZMetaRefreshMods       = 0x579D700; // void ZPlayerMetaComponent::RefreshAndRep()
+constexpr uintptr_t kRvaZMetaOfferDraft        = 0x57AB750; // void ZPlayerMetaComponent::OfferDraft(int round)
+constexpr uintptr_t kRvaZCheatSetHealth        = 0x53A4820; // ZCheatComponent::ServerSetHealth_Impl(bool bOn, int tag)
+constexpr uintptr_t kRvaZCheatSetAmmo          = 0x53A40D0; // ZCheatComponent::ServerSetAmmo_Impl(bool bOn, int tag)
+constexpr uintptr_t kRvaZCheatSpawn            = 0x53A4C00; // ZCheatComponent::ServerSpawn_Impl(FName id, int tag)
+constexpr uintptr_t kRvaZCheatGive             = 0x53A3730; // ZCheatComponent::ServerGive_Impl(FName id, int tag)
 
 // ---- FUObjectArray / UObject / UStruct / FField ----
 constexpr uint32_t kFUObjectItemStride     = 0x18;
@@ -85,9 +83,9 @@ constexpr uint32_t kCharWeaponComp         = 0x06A0;
 constexpr uint32_t kCharFirstPersonGun     = 0x06B0;
 constexpr uint32_t kCharThirdPersonGun     = 0x06B8;
 constexpr uint32_t kCharSoldierBody        = 0x06D0;
-constexpr uint32_t kCharHealth             = 0x079C; // float (verified live: 110.0)
-constexpr uint32_t kCharMaxHealth          = 0x07A0; // float (verified live: 110.0)
-constexpr uint32_t kCharShoulderCam        = 0x0CA8; // ZShoulderView*
+constexpr uint32_t kCharHealth             = 0x079C; // float
+constexpr uint32_t kCharMaxHealth          = 0x07A0; // float
+constexpr uint32_t kCharShoulderCam        = 0x0F18; // ZShoulderView* (CL-15448)
 
 constexpr uint32_t kMoveGravityScale       = 0x01B0; // float
 constexpr uint32_t kMoveJumpZVel           = 0x01B8; // float
@@ -104,15 +102,16 @@ constexpr uint32_t kPSHealth01             = 0x0398; // float
 constexpr uint32_t kPSPlayerName           = 0x0350; // APlayerState::PlayerNamePrivate (verified)
 
 constexpr uint32_t kGSPlayerArray          = 0x02D0; // AGameStateBase::PlayerArray (verified)
-constexpr uint32_t kGSRound                = 0x03D8; // int32
-constexpr uint32_t kGSEnemiesLeft          = 0x03F0; // int32
-constexpr uint32_t kGSRoundEnemies         = 0x03F4; // int32
-constexpr uint32_t kGSFieldPower           = 0x0544; // bool
+constexpr uint32_t kGSRound                = 0x03F0; // int32 (CL-15448)
+constexpr uint32_t kGSEnemiesLeft          = 0x0408; // int32 (CL-15448)
+constexpr uint32_t kGSRoundEnemies         = 0x040C; // int32 (CL-15448)
+constexpr uint32_t kGSFieldPower           = 0x0584; // bool  (CL-15448)
 
-constexpr uint32_t kMetaDraft              = 0x0218; // ZDraftOffer { int32 Rev, int32 Round, TArray<uint8> Offers (+0x220), int32 Picked (+0x230), TArray<int32> Queue (+0x238) }
-constexpr uint32_t kMetaModStats           = 0x03B8; // active upgrade stat accumulator
-constexpr uint32_t kMetaUpgradeStacks      = 0x04F0; // int32[33] stack count per upgrade ID
-constexpr uint32_t kMetaPickedHistory      = 0x0590; // TArray<uint8>
+constexpr uint32_t kMetaTotalPicked        = 0x01C0; // int32 (CL-15448)
+constexpr uint32_t kMetaDraft              = 0x0278; // ZDraftOffer (CL-15448)
+constexpr uint32_t kMetaModStats           = 0x0468; // active upgrade stat accumulator (CL-15448)
+constexpr uint32_t kMetaUpgradeStacks      = 0x05A0; // int32[33] stack count per upgrade ID (CL-15448)
+constexpr uint32_t kMetaPickedHistory      = 0x0640; // TArray<uint8> (CL-15448)
 
 // ---- ZEnemy (size 0x82B0) ----
 constexpr uint32_t kEnemySpawnInfo         = 0x0340; // ZEnemySpawnInfo (Kind @ +0x34B, HpPm @ +0x34C, SpdPm @ +0x34E)
@@ -130,8 +129,8 @@ constexpr uint32_t kEnemyPartStride        = 0x0100;
 constexpr int      kEnemyPartPelvis        = 0;
 constexpr int      kEnemyPartHead          = 1;      // Tracks exact head world pos on standing AND short-leg crawlers!
 constexpr int      kEnemyPartChest         = 10;
-constexpr uint32_t kEnemyLifeState         = 0x6F90; // EZEnemyLife: 0=Alive, 2=Entering, 4=Dead/Corpse
-constexpr uint32_t kEnemyMoveSpeed         = 0x73B0; // float base walk/crawl speed
+constexpr uint32_t kEnemyLifeState         = 0x78F0; // EZEnemyLife: 0=Alive, 2=Entering, 4=Dead/Corpse (CL-15448)
+constexpr uint32_t kEnemyMoveSpeed         = 0x7D10; // float base walk/crawl speed (CL-15448)
 
 // ---- Weapons & Pickups & Props ----
 constexpr uint32_t kWepCompLoadout         = 0x0100; // TArray<ZWeaponDef*>

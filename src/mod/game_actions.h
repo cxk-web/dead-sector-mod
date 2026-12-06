@@ -106,8 +106,8 @@ inline bool ApplyFieldUpgradeMT(uintptr_t meta, uint8_t upgradeId) {
     // Increment stack counter at meta + 0x4F0 + id*4 and total count at meta + 0x1B8
     int32_t curStacks = ue5::SafeRead<int32_t>(meta + ds::kMetaUpgradeStacks + (uintptr_t)upgradeId * 4);
     ue5::SafeWrite<int32_t>(meta + ds::kMetaUpgradeStacks + (uintptr_t)upgradeId * 4, curStacks + 1);
-    int32_t totalPicked = ue5::SafeRead<int32_t>(meta + 0x1B8);
-    ue5::SafeWrite<int32_t>(meta + 0x1B8, totalPicked + 1);
+    int32_t totalPicked = ue5::SafeRead<int32_t>(meta + ds::kMetaTotalPicked);
+    ue5::SafeWrite<int32_t>(meta + ds::kMetaTotalPicked, totalPicked + 1);
 
     // Apply stat modifier directly via game's own ApplyUpgradeRow(&meta->ModStats, row) and refresh
     applyRow((void*)(meta + ds::kMetaModStats), row);
