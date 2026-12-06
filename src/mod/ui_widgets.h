@@ -51,7 +51,7 @@ inline float g_menuDragOffX = 0.f, g_menuDragOffY = 0.f;
 inline int   g_mainCat = 0;
 inline int   g_catSub[6]{};
 inline int   g_tab = 0;
-inline int   g_sel = 0;
+inline int   g_sel = -1;
 
 inline bool  g_bindAimKey = false;
 inline bool  g_bindBtKey = false;
@@ -262,11 +262,11 @@ inline void SectionTitle(Graphics& g, float x, float y, float w, const wchar_t* 
 }
 
 inline void Toggle(Graphics& g, float x, float y, float w, const wchar_t* label, bool* v) {
-    int row = RegisterRow(1, v, nullptr, 0.f, 0.f);
+    RegisterRow(1, v, nullptr, 0.f, 0.f);
     float h = 38.f;
-    bool hover = MouseIn(x, y, w, h), sel = (row == g_sel);
-    FillRound(g, RectF(x, y, w, h), 8, sel ? Color(255, 58, 46, 102) : (hover ? Color(255, 42, 46, 66) : Color(255, 30, 33, 46)));
-    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, sel ? Color(255, 180, 158, 255) : Color(70, 255, 255, 255), sel ? 1.5f : 1.f);
+    bool hover = MouseIn(x, y, w, h);
+    FillRound(g, RectF(x, y, w, h), 8, hover ? Color(255, 42, 46, 66) : Color(255, 30, 33, 46));
+    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, hover ? Color(140, 180, 158, 255) : Color(70, 255, 255, 255), 1.f);
     Text(g, label, RectF(x + 14, y, w - 92, h), TextC(), g_font);
     float sx = x + w - 66.f, sy = y + 7.f;
     RectF track(sx, sy, 52, 24);
@@ -275,15 +275,15 @@ inline void Toggle(Graphics& g, float x, float y, float w, const wchar_t* label,
     float knob = *v ? sx + 31.f : sx + 3.f;
     SolidBrush kb(Color(255, 255, 255, 255));
     g.FillEllipse(&kb, (REAL)knob, (REAL)(sy + 3), (REAL)18, (REAL)18);
-    if (Clicked(x, y, w, h)) { g_sel = row; *v = !*v; }
+    if (Clicked(x, y, w, h)) { *v = !*v; }
 }
 
 inline void Slider(Graphics& g, float x, float y, float w, const wchar_t* label, float* v, float lo, float hi, const wchar_t* fmt) {
     float h = 48.f;
     int row = RegisterRow(2, nullptr, v, lo, hi);
-    bool hover = MouseIn(x, y, w, h), sel = (row == g_sel);
-    FillRound(g, RectF(x, y, w, h), 8, sel ? Color(255, 52, 42, 92) : (hover ? Color(255, 40, 44, 62) : Color(255, 30, 33, 46)));
-    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, sel ? Color(255, 180, 158, 255) : Color(70, 255, 255, 255), sel ? 1.5f : 1.f);
+    bool hover = MouseIn(x, y, w, h);
+    FillRound(g, RectF(x, y, w, h), 8, hover ? Color(255, 40, 44, 62) : Color(255, 30, 33, 46));
+    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, hover ? Color(140, 180, 158, 255) : Color(70, 255, 255, 255), 1.f);
     Text(g, label, RectF(x + 14, y + 4, w - 140, 22), TextC(), g_fontS);
     wchar_t val[64]; swprintf(val, 64, fmt, *v);
     Text(g, val, RectF(x, y + 4, w - 14, 22), ValueC(), g_fontSB, false, true);
@@ -294,7 +294,7 @@ inline void Slider(Graphics& g, float x, float y, float w, const wchar_t* label,
     if (t > 0.01f) FillRound(g, RectF(x + 14, y + 32, (w - 28) * t, 7), 3.5f, Accent(255));
     SolidBrush kb(Color(255, 255, 255, 255));
     g.FillEllipse(&kb, (REAL)(x + 14 + (w - 28) * t - 6.5f), (REAL)(y + 29.f), (REAL)13, (REAL)13);
-    if (Clicked(x, y, w, h) || (MouseIn(x, y, w, h) && g_mdown)) { g_dragRow = row; g_sel = row; }
+    if (Clicked(x, y, w, h) || (MouseIn(x, y, w, h) && g_mdown)) { g_dragRow = row; }
     if (g_dragRow == row && g_mdown) {
         float nt = std::max(0.f, std::min(1.f, (g_mx - (x + 14)) / (w - 28)));
         *v = lo + nt * (hi - lo);
@@ -314,10 +314,10 @@ inline void SliderReset(Graphics& g, float x, float y, float w, const wchar_t* l
 
 inline void NumericInputReset(Graphics& g, float x, float y, float w, const wchar_t* label, float* v, float editLo, float editHi, float resetVal = 1.f, const wchar_t* prefix = L"x") {
     const float bw = 64.f, cardW = w - bw - 8.f, h = 48.f;
-    int row = RegisterRow(2, nullptr, v, editLo, std::min(editHi, 100.f));
-    bool editing = (g_editFloatPtr == v), hover = MouseIn(x, y, cardW, h), sel = (row == g_sel);
-    FillRound(g, RectF(x, y, cardW, h), 8, (sel || editing) ? Color(255, 52, 42, 92) : (hover ? Color(255, 40, 44, 62) : Color(255, 30, 33, 46)));
-    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, cardW - 1.f, h - 1.f), 8, (sel || editing) ? Color(255, 180, 158, 255) : Color(70, 255, 255, 255), (sel || editing) ? 1.5f : 1.f);
+    RegisterRow(2, nullptr, v, editLo, std::min(editHi, 100.f));
+    bool editing = (g_editFloatPtr == v), hover = MouseIn(x, y, cardW, h);
+    FillRound(g, RectF(x, y, cardW, h), 8, editing ? Color(255, 52, 42, 92) : (hover ? Color(255, 40, 44, 62) : Color(255, 30, 33, 46)));
+    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, cardW - 1.f, h - 1.f), 8, editing ? Color(255, 180, 158, 255) : Color(70, 255, 255, 255), editing ? 1.5f : 1.f);
     Text(g, label, RectF(x + 14.f, y, cardW - 185.f, h), TextC(), g_font);
     const float iw = 154.f;
     float ix = x + cardW - iw - 10.f, iy = y + 7.f, ih = 34.f;
@@ -330,7 +330,6 @@ inline void NumericInputReset(Graphics& g, float x, float y, float w, const wcha
     else swprintf(disp, 64, L"%ls%.2f", prefix, *v);
     Text(g, disp, RectF(ix + 6.f, iy, iw - 12.f, ih), editing ? TextC() : ValueC(), g_fontSB, true);
     if (Clicked(x, y, cardW, h)) {
-        g_sel = row;
         if (editing) CommitNumericEdit();
         else {
             CommitNumericEdit();
@@ -351,12 +350,12 @@ inline void NumericInputReset(Graphics& g, float x, float y, float w, const wcha
 
 inline bool Button(Graphics& g, float x, float y, float w, const wchar_t* label, float h = 38.f) {
     bool fire = false;
-    int row = RegisterRow(3, nullptr, nullptr, 0.f, 0.f);
-    bool hover = MouseIn(x, y, w, h) || (row == g_sel);
+    RegisterRow(3, nullptr, nullptr, 0.f, 0.f);
+    bool hover = MouseIn(x, y, w, h);
     FillRound(g, RectF(x, y, w, h), 8, hover ? Accent(255) : Color(255, 42, 46, 66));
     StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, hover ? Color(255, 236, 232, 255) : Color(120, 155, 136, 255), hover ? 1.5f : 1.f);
     Text(g, label, RectF(x + 8, y, w - 16, h), TextC(), g_fontSB, true);
-    if (Clicked(x, y, w, h)) { g_sel = row; fire = true; }
+    if (Clicked(x, y, w, h)) { fire = true; }
     return fire;
 }
 

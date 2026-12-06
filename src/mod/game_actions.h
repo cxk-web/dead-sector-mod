@@ -123,6 +123,13 @@ inline bool ApplyFieldUpgradeMT(uintptr_t meta, uint8_t upgradeId) {
     ue5::SafeWrite<int32_t>(meta + ds::kMetaDraftOffers + 0x0C, origMax);
     ue5::SafeWrite<int32_t>(meta + ds::kMetaDraftPicked, origPicked);
     ue5::SafeWrite<int32_t>(meta + ds::kMetaDraftPendingNum, origPendNum);
+
+    if (ok) {
+        // Immediately mirror stack count into Mod UI snapshot so there is 0ms lag!
+        int32_t liveStk = ue5::SafeRead<int32_t>(meta + ds::kMetaUpgradeStacks + (uintptr_t)upgradeId * 4);
+        std::lock_guard<std::mutex> lk(g_snapMtx);
+        g_worldSnap.upgradeStacks[upgradeId] = liveStk;
+    }
     return ok;
 }
 
@@ -237,9 +244,10 @@ inline void ClearAllEnemiesMT() {
 }
 
 inline void ApplyEnemyTuningMT(bool forceRestore = false) {
-    bool needHp    = !forceRestore && (C.oneHitKill || fabsf(C.enemyHpMul - 1.f) > 0.005f);
+    // Note: Enemy HP Multiplier & One-Hit Kill are enforced directly in HookBodyApplyHit (0x4144B70)
+    // so Body HP, per-part HP, AND voxel head/torso destruction all scale 1-to-1!
     bool needSpeed = !forceRestore && (C.freezeEnemies || fabsf(C.enemySpeedMul - 1.f) > 0.005f);
-    if (!forceRestore && !needHp && !needSpeed && g_enemyBase.empty()) return;
+    if (!forceRestore && !needSpeed && g_enemyBase.empty()) return;
 
     std::vector<uintptr_t> list;
     {
@@ -247,7 +255,7 @@ inline void ApplyEnemyTuningMT(bool forceRestore = false) {
         for (const auto& e : g_enemySnap) list.push_back(e.actor);
     }
     for (uintptr_t e : list) {
-        if (!ue5::IsLiveUObject(e) || ue5::GetObjClass(e) != GCls.clsZEnemy) continue;
+        if (!ue5::IsLiveUObject(e) || !ue5::IsA(e, GCls.clsZEnemy)) continue;
         if (ue5::SafeRead<uint8_t>(e + ds::kEnemyLifeState) != 0) continue;
 
         auto it = g_enemyBase.find(e);
@@ -259,34 +267,10 @@ inline void ApplyEnemyTuningMT(bool forceRestore = false) {
         }
         const EnemyBaseline& b = it->second;
         if (forceRestore) {
-            if (b.maxHp > 0) {
-                ue5::SafeWrite<int32_t>(e + ds::kEnemyMaxHP, b.maxHp);
-                int32_t cur = ue5::SafeRead<int32_t>(e + ds::kEnemyCurHP);
-                if (cur > b.maxHp) {
-                    ue5::SafeWrite<int32_t>(e + ds::kEnemyCurHP, b.maxHp);
-                    ue5::SafeWrite<int32_t>(e + ds::kEnemyCurHPMirror, b.maxHp);
-                }
-            }
             if (b.speed > 0.f) ue5::SafeWrite<float>(e + ds::kEnemyMoveSpeed, b.speed);
-        } else {
-            if (C.oneHitKill) {
-                ue5::SafeWrite<int32_t>(e + ds::kEnemyCurHP, 100);
-                ue5::SafeWrite<int32_t>(e + ds::kEnemyCurHPMirror, 100);
-            } else if (fabsf(C.enemyHpMul - 1.f) > 0.005f && b.maxHp > 0) {
-                int64_t nm = (int64_t)((double)b.maxHp * (double)C.enemyHpMul);
-                if (nm < 1000) nm = 1000;
-                if (nm > 2000000000LL) nm = 2000000000LL;
-                int32_t curMax = ue5::SafeRead<int32_t>(e + ds::kEnemyMaxHP);
-                if (curMax != (int32_t)nm) {
-                    ue5::SafeWrite<int32_t>(e + ds::kEnemyMaxHP, (int32_t)nm);
-                    ue5::SafeWrite<int32_t>(e + ds::kEnemyCurHP, (int32_t)nm);
-                    ue5::SafeWrite<int32_t>(e + ds::kEnemyCurHPMirror, (int32_t)nm);
-                }
-            }
-            if (b.speed > 0.f) {
-                float spd = C.freezeEnemies ? 0.f : (b.speed * C.enemySpeedMul);
-                ue5::SafeWrite<float>(e + ds::kEnemyMoveSpeed, spd);
-            }
+        } else if (b.speed > 0.f) {
+            float spd = C.freezeEnemies ? 0.f : (b.speed * C.enemySpeedMul);
+            ue5::SafeWrite<float>(e + ds::kEnemyMoveSpeed, spd);
         }
     }
     if (forceRestore) g_enemyBase.clear();
@@ -419,8 +403,11 @@ inline void ApplyPlayerAndMoveMT(const WorldSnap& ws, float dt, bool forceRestor
     }
 }
 
+inline std::atomic<bool> g_mtJobsBusy{false};
+
 // ---- Execute queued Main-Thread Jobs ----
 inline void ProcessMtJobs(const WorldSnap& ws) {
+    if (g_mtJobsBusy.exchange(true, std::memory_order_acq_rel)) return;
     for (int iter = 0; iter < 4; ++iter) {
         MtJob job{};
         {
@@ -531,6 +518,7 @@ inline void ProcessMtJobs(const WorldSnap& ws) {
             default: break;
         }
     }
+    g_mtJobsBusy.store(false, std::memory_order_release);
 }
 
 // ---- Periodic Game-Thread Projection Calibration & Boss Bounds Refresh ----
@@ -574,7 +562,11 @@ inline void RefreshBossBoundsMT() {
     for (uintptr_t b : bosses) {
         if (!ue5::IsLiveUObject(b)) continue;
         ue5::Vec3 orig{}, ext{};
-        if (ue5::GetActorBoundsNative(b, false, orig, ext, true) && ext.z >= 5.0 && ext.z <= 1200.0) {
+        // bOnlyColliding=true, bIncludeChild=false so detached child actors (e.g. ZAmalgamLimb) never stretch bounds!
+        if (ue5::GetActorBoundsNative(b, true, orig, ext, false) &&
+            ext.x >= 5.0 && ext.x <= 350.0 &&
+            ext.y >= 5.0 && ext.y <= 350.0 &&
+            ext.z >= 5.0 && ext.z <= 350.0) {
             fresh[b] = { orig, ext, true };
         }
     }
@@ -621,6 +613,99 @@ inline bool InstallMoveMaxSpeedHook() {
     if (!ue5::g_base) return false;
     static const uint8_t kPro[6] = { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57 };
     return ue5::InstallInlineHook(g_moveMaxSpeedHook, ue5::g_base + ds::kRvaZMoveGetMaxSpeed, (void*)&HookMoveGetMaxSpeed, 6, kPro, sizeof(kPro));
+}
+
+// ---- ZEnemyBodyVoxel::ApplyHit Hook (0x4144B70, stealLen=9) — True Enemy HP Multiplier & One-Hit Kill ----
+// Scales incoming HitDesc->Power (+0x1A) BEFORE Body HP, per-part HP, AND voxel head/torso carving run!
+inline ue5::InlineHook g_bodyApplyHitHook;
+using BodyApplyHitFn = void(__fastcall*)(void* bodyState, void* hitDesc, void* partParams, void* outRes, uint8_t bSim);
+inline std::mutex g_dmgFracMtx;
+inline std::unordered_map<uintptr_t, double> g_dmgFrac;
+
+inline void __fastcall HookBodyApplyHit(void* bodyState, void* hitDesc, void* partParams, void* outRes, uint8_t bSim) {
+    auto orig = (BodyApplyHitFn)g_bodyApplyHitHook.tramp;
+    if (!bSim && bodyState && hitDesc) {
+        uintptr_t hd = (uintptr_t)hitDesc;
+        uintptr_t bs = (uintptr_t)bodyState;
+        if (C.oneHitKill) {
+            uint16_t origPow = ue5::SafeRead<uint16_t>(hd + ds::kHitDescPowerOff);
+            if (origPow > 0) {
+                int32_t curHp = ue5::SafeRead<int32_t>(bs + ds::kBodyCurHPOff);
+                if (curHp > 1) ue5::SafeWrite<int32_t>(bs + ds::kBodyCurHPOff, 1);
+                ue5::SafeWrite<uint16_t>(hd + ds::kHitDescPowerOff, 60000);
+                orig(bodyState, hitDesc, partParams, outRes, bSim);
+                ue5::SafeWrite<uint16_t>(hd + ds::kHitDescPowerOff, origPow);
+                return;
+            }
+        } else if (C.enemyHpMul > 0.01f && fabsf(C.enemyHpMul - 1.f) > 0.005f) {
+            uint16_t origPow = ue5::SafeRead<uint16_t>(hd + ds::kHitDescPowerOff);
+            if (origPow > 0) {
+                double scaled = (double)origPow / (double)C.enemyHpMul;
+                uint32_t outPow = 0;
+                {
+                    std::lock_guard<std::mutex> lk(g_dmgFracMtx);
+                    if (g_dmgFrac.size() > 512) g_dmgFrac.clear();
+                    double acc = g_dmgFrac[bs] + scaled;
+                    double whole = floor(acc);
+                    g_dmgFrac[bs] = acc - whole;
+                    outPow = (whole >= 65535.0) ? 65535u : (whole > 0.0 ? (uint32_t)whole : 0u);
+                }
+                ue5::SafeWrite<uint16_t>(hd + ds::kHitDescPowerOff, (uint16_t)outPow);
+                orig(bodyState, hitDesc, partParams, outRes, bSim);
+                ue5::SafeWrite<uint16_t>(hd + ds::kHitDescPowerOff, origPow);
+                return;
+            }
+        }
+    }
+    orig(bodyState, hitDesc, partParams, outRes, bSim);
+}
+
+inline bool InstallBodyApplyHitHook() {
+    if (!ue5::g_base) return false;
+    static const uint8_t kPro[9] = { 0x40, 0x55, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x57 };
+    return ue5::InstallInlineHook(g_bodyApplyHitHook, ue5::g_base + ds::kRvaBodyApplyHit, (void*)&HookBodyApplyHit, 9, kPro, sizeof(kPro));
+}
+
+// ---- APlayerController::TickActor Hook (0x3CC5330, stealLen=9) — Runs EVEN While ESC Paused! ----
+// Ensures Field Upgrades & all queued Game-Thread actions execute & update UI immediately without closing ESC!
+inline ue5::InlineHook g_pcTickHook;
+using PCTickActorFn = void(__fastcall*)(void* self, float dt, int32_t tickType, void* tickFunc);
+
+inline void __fastcall HookPCTickActor(void* self, float dt, int32_t tickType, void* tickFunc) {
+    ((PCTickActorFn)g_pcTickHook.tramp)(self, dt, tickType, tickFunc);
+    uintptr_t localPC = g_localPCAtom.load(std::memory_order_relaxed);
+    if (!localPC) {
+        std::lock_guard<std::mutex> lk(g_snapMtx);
+        localPC = g_worldSnap.localPC;
+    }
+    if (!localPC || (uintptr_t)self != localPC) return;
+
+    bool hasJobs = false;
+    {
+        std::lock_guard<std::mutex> lk(g_jobMtx);
+        hasJobs = !g_jobQueue.empty();
+    }
+    if (hasJobs || g_wantUnloadRestore.load(std::memory_order_relaxed)) {
+        WorldSnap ws;
+        {
+            std::lock_guard<std::mutex> lk(g_snapMtx);
+            ws = g_worldSnap;
+        }
+        if (g_wantUnloadRestore.load()) {
+            ApplyWeaponTuningMT(ws.localChar, true);
+            ApplyEnemyTuningMT(true);
+            ApplyPlayerAndMoveMT(ws, dt, true);
+            g_unloadRestoreDone.store(true);
+            return;
+        }
+        ProcessMtJobs(ws);
+    }
+}
+
+inline bool InstallPCTickHook() {
+    if (!ue5::g_base) return false;
+    static const uint8_t kPro[9] = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9 };
+    return ue5::InstallInlineHook(g_pcTickHook, ue5::g_base + ds::kRvaPCTickActor, (void*)&HookPCTickActor, 9, kPro, sizeof(kPro));
 }
 
 // ---- Game-Thread Tick Hook (ZCharacter::Tick, RVA 0x5369480, stealLen=9, zero RIP-rel) ----

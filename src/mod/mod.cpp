@@ -66,47 +66,7 @@ static LRESULT CALLBACK OverlayProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
-// ---- Keyboard Navigation (TAB cycles all 16 sub-tabs cleanly) ----
-static void ApplyKeyboardNav() {
-    if (g_editFloatPtr) return;
-    if (KeyOnce(VK_TAB)) {
-        static const int kOrder[16][3] = {
-            {0,0,PAGE_ESP_ENEMY}, {0,1,PAGE_ESP_WEAPON}, {0,2,PAGE_ESP_PROP}, {0,3,PAGE_AIM}, {0,4,PAGE_BT},
-            {1,0,PAGE_WEAPON},    {1,1,PAGE_UPGRADES},   {1,2,PAGE_ARMORY},
-            {2,0,PAGE_ENEMY_ATTR},{2,1,PAGE_ENEMY_SUMM},
-            {3,0,PAGE_PLAYER},    {3,1,PAGE_MOVE},
-            {4,0,PAGE_COOP_LIST}, {4,1,PAGE_COOP_FUN},
-            {5,0,PAGE_CONFIG},    {5,1,PAGE_COLORS}
-        };
-        int cur = 0;
-        for (int i = 0; i < 16; ++i) if (kOrder[i][2] == g_tab) { cur = i; break; }
-        int nxt = (cur + 1) % 16;
-        g_mainCat = kOrder[nxt][0];
-        g_catSub[g_mainCat] = kOrder[nxt][1];
-        g_tab = kOrder[nxt][2];
-        g_sel = 0;
-        g_bindAimKey = g_bindBtKey = g_bindRefillKey = g_bindTpKey = false;
-        g_colorDragMode = 0;
-        CancelNumericEdit();
-    }
-    int n = (int)g_rows.size();
-    if (n <= 0) { g_sel = 0; return; }
-    if (g_sel >= n) g_sel = n - 1;
-    if (g_sel < 0) g_sel = 0;
-    if (KeyOnce(VK_DOWN)) g_sel = (g_sel + 1) % n;
-    if (KeyOnce(VK_UP))   g_sel = (g_sel - 1 + n) % n;
-    RowRef& r = g_rows[g_sel];
-    if (KeyOnce(VK_SPACE) || KeyOnce(VK_RETURN)) {
-        if (r.kind == 1 && r.b) *r.b = !*r.b;
-    }
-    if (r.kind == 2 && r.f) {
-        float step = (r.hi - r.lo) / 20.f;
-        if (KeyOnce(VK_RIGHT)) *r.f = std::min(r.hi, *r.f + step);
-        if (KeyOnce(VK_LEFT))  *r.f = std::max(r.lo, *r.f - step);
-    }
-}
-
-// ---- Dark-Glass Menu Shell (MortuusMod v3.5.2 Standard) ----
+// ---- Dark-Glass Menu Shell (Mouse-only interaction; keyboard menu navigation disabled) ----
 static void DrawMenu(Graphics& g, int w, int h) {
     g_rows.clear();
     g_tooltipText = nullptr;
@@ -174,7 +134,7 @@ static void DrawMenu(Graphics& g, int w, int h) {
         liveEnemyCnt = (int)g_enemySnap.size();
     }
     wchar_t vbuf[64];
-    swprintf(vbuf, 64, T(L"v1.1 UE5  |  目标 %d", L"v1.1 UE5  |  目標 %d", L"v1.1 UE5  |  Targets %d"), liveEnemyCnt);
+    swprintf(vbuf, 64, T(L"v1.2 UE5  |  目标 %d", L"v1.2 UE5  |  目標 %d", L"v1.2 UE5  |  Targets %d"), liveEnemyCnt);
     Text(g, vbuf, RectF(x + mw - 256, y + 6, 232, 50), TextC(), g_fontSB, false, true);
 
     // Header drag trigger (explicitly excluding language capsule)
@@ -254,19 +214,16 @@ static void DrawMenu(Graphics& g, int w, int h) {
         if (Clicked(sx + 10.f, iy, sw - 20.f, 44.f)) {
             g_mainCat = i;
             g_tab = kNav[g_mainCat].subs[g_catSub[g_mainCat]].pageId;
-            g_sel = 0; g_bindAimKey = g_bindBtKey = g_bindRefillKey = g_bindTpKey = false;
+            g_sel = -1; g_bindAimKey = g_bindBtKey = g_bindRefillKey = g_bindTpKey = false;
             g_colorDragMode = 0; CancelNumericEdit();
         }
     }
 
-    // Sidebar keybind legend
-    FillRound(g, RectF(sx + 14, sy + sh - 166, sw - 28, 1), 0.5f, Color(70, 255, 255, 255));
-    Text(g, T(L"INSERT 开关", L"INSERT 開關", L"INS  Menu"),    RectF(sx + 14, sy + sh - 156, sw - 20, 22), Color(255, 235, 238, 255), g_fontS);
-    Text(g, T(L"END    卸载", L"END    卸載", L"END  Unload"),  RectF(sx + 14, sy + sh - 132, sw - 20, 22), Color(255, 235, 238, 255), g_fontS);
-    Text(g, T(L"TAB    换页", L"TAB    換頁", L"TAB  Next"),    RectF(sx + 14, sy + sh - 108, sw - 20, 22), Color(255, 214, 218, 240), g_fontS);
-    Text(g, T(L"↑ ↓    选择", L"↑ ↓    選擇", L"↑ ↓  Select"),  RectF(sx + 14, sy + sh - 84,  sw - 20, 22), Color(255, 214, 218, 240), g_fontS);
-    Text(g, T(L"← →    调值", L"← →    調值", L"← →  Adjust"),  RectF(sx + 14, sy + sh - 60,  sw - 20, 22), Color(255, 214, 218, 240), g_fontS);
-    Text(g, T(L"SPACE  确认", L"SPACE  確認", L"SPC  Confirm"), RectF(sx + 14, sy + sh - 36,  sw - 20, 22), Color(255, 214, 218, 240), g_fontS);
+    // Sidebar keybind legend (Mouse-only controls)
+    FillRound(g, RectF(sx + 14, sy + sh - 96, sw - 28, 1), 0.5f, Color(70, 255, 255, 255));
+    Text(g, T(L"INSERT 开关", L"INSERT 開關", L"INS  Menu"),      RectF(sx + 14, sy + sh - 84, sw - 20, 22), Color(255, 235, 238, 255), g_fontS);
+    Text(g, T(L"END    卸载", L"END    卸載", L"END  Unload"),    RectF(sx + 14, sy + sh - 60, sw - 20, 22), Color(255, 235, 238, 255), g_fontS);
+    Text(g, T(L"鼠标   点选", L"滑鼠   點選", L"Mouse Click"),    RectF(sx + 14, sy + sh - 36, sw - 20, 22), Color(255, 196, 202, 228), g_fontS);
 
     // Top Horizontal Sub-Tab Bar (46px)
     float subX = x + sw + 1.f, subY = sy, subW = mw - sw - 2.f, subH = 46.f;
@@ -286,7 +243,7 @@ static void DrawMenu(Graphics& g, int w, int h) {
             if (Clicked(curX, subY, tw, subH)) {
                 g_catSub[g_mainCat] = i;
                 g_tab = cat.subs[i].pageId;
-                g_sel = 0; g_colorDragMode = 0; CancelNumericEdit();
+                g_sel = -1; g_colorDragMode = 0; CancelNumericEdit();
             }
             curX += tw + 10.f;
         }
@@ -356,7 +313,6 @@ static void RenderFrame() {
 
     if (g_menuOpen) {
         DrawMenu(g, w, h);
-        ApplyKeyboardNav();
     }
 
     // 64-bit vectorized DIB alpha normalization for UpdateLayeredWindow(ULW_ALPHA)
@@ -432,17 +388,21 @@ static DWORD WINAPI WorkerThread(LPVOID) {
         L"DeadSectorModOverlay", L"", WS_POPUP, 0, 0, 100, 100, nullptr, nullptr, g_self, nullptr);
     ShowWindow(g_ov, SW_SHOWNOACTIVATE);
 
-    // Install all 4 prologue-guarded UE5 hooks:
-    // 1) ZCharacter::Tick (Game Thread jobs, weapon/enemy tuning, fly/noclip, bounds & aspect calibration)
-    // 2) ZWeaponComponent::FireOneShot (True Silent Bullet Tracking BEFORE client raycast!)
-    // 3) ZPlayerState::ApplyDamage (Custom Max HP scaling & bulletproof God Mode)
-    // 4) ZCharacterMovementComponent::GetMaxSpeed (True Walk/Sprint/Crouch/Fly speed multiplier)
+    // Install all 6 prologue-guarded UE5 hooks:
+    // 1) ZCharacter::Tick (Game Thread gameplay tuning, fly/noclip, bounds & aspect calibration)
+    // 2) APlayerController::TickActor (Non-pausing Game Thread job drain — instant Field Upgrades even under ESC!)
+    // 3) ZWeaponComponent::FireOneShot (True Silent Bullet Tracking BEFORE client raycast!)
+    // 4) ZPlayerState::ApplyDamage (Custom Max HP scaling & bulletproof God Mode)
+    // 5) ZCharacterMovementComponent::GetMaxSpeed (True Walk/Sprint/Crouch/Fly speed multiplier)
+    // 6) ZEnemyBodyVoxel::ApplyHit (True Enemy HP Multiplier & One-Hit Kill across Body HP + Part HP + Voxel Carving)
     bool tickOk  = InstallGameTickHook();
+    bool pcOk    = InstallPCTickHook();
     bool fireOk  = InstallFireOneShotHook();
     bool dmgOk   = InstallPSApplyDamageHook();
     bool speedOk = InstallMoveMaxSpeedHook();
-    LogMsg("Hooks installed: ZCharTick=%d FireOneShot=%d PSApplyDmg=%d MoveMaxSpd=%d",
-           tickOk ? 1 : 0, fireOk ? 1 : 0, dmgOk ? 1 : 0, speedOk ? 1 : 0);
+    bool bodyOk  = InstallBodyApplyHitHook();
+    LogMsg("Hooks installed: ZCharTick=%d PCTick=%d FireOneShot=%d PSApplyDmg=%d MoveMaxSpd=%d BodyHit=%d",
+           tickOk ? 1 : 0, pcOk ? 1 : 0, fireOk ? 1 : 0, dmgOk ? 1 : 0, speedOk ? 1 : 0, bodyOk ? 1 : 0);
 
     ULONGLONG lastScanEnemy = 0, lastScanStatic = 0, lastRender = 0, lastCombat = 0, lastStatLog = 0;
     while (g_running) {
@@ -545,13 +505,6 @@ static DWORD WINAPI WorkerThread(LPVOID) {
                 if (edge(VK_BACK) && !g_editBuf.empty()) { g_editBuf.pop_back(); forceRender = true; }
                 if (edge(VK_RETURN)) { CommitNumericEdit(); forceRender = true; }
                 if (edge(VK_ESCAPE)) { CancelNumericEdit(); forceRender = true; }
-            } else {
-                const int mkeys[] = { VK_TAB, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_SPACE, VK_RETURN };
-                for (int vk : mkeys) {
-                    SHORT ks = GetAsyncKeyState(vk); bool nk = (ks & 0x8000) != 0;
-                    if ((nk && !g_keyPrev[vk]) || ((ks & 1) && !nk && !g_keyPrev[vk])) { g_keyLatch[vk] = true; forceRender = true; }
-                    g_keyPrev[vk] = nk;
-                }
             }
         }
 
@@ -614,14 +567,18 @@ static DWORD WINAPI WorkerThread(LPVOID) {
 
     // 2) Restore inline hooks, sleep to let any in-flight call drain, then free caves
     ue5::RemoveInlineHook(g_charTickHook);
+    ue5::RemoveInlineHook(g_pcTickHook);
     ue5::RemoveInlineHook(g_fireOneShotHook);
     ue5::RemoveInlineHook(g_psApplyDamageHook);
     ue5::RemoveInlineHook(g_moveMaxSpeedHook);
+    ue5::RemoveInlineHook(g_bodyApplyHitHook);
     Sleep(120);
     ue5::FreeInlineHook(g_charTickHook);
+    ue5::FreeInlineHook(g_pcTickHook);
     ue5::FreeInlineHook(g_fireOneShotHook);
     ue5::FreeInlineHook(g_psApplyDamageHook);
     ue5::FreeInlineHook(g_moveMaxSpeedHook);
+    ue5::FreeInlineHook(g_bodyApplyHitHook);
 
     // 3) Destroy overlay & GDI+
     if (g_ov) { DestroyWindow(g_ov); g_ov = nullptr; }

@@ -15,6 +15,8 @@ constexpr uintptr_t kRvaCheatShippingFlag = 0x8C8AE04; // uint8 bIsShipping chec
 // ---- Key Native Function RVAs (CL-15448) ----
 constexpr uintptr_t kRvaZEnemyForcedDeath      = 0x515C920; // void ZEnemy::ForcedDeath(void* cause)
 constexpr uintptr_t kRvaZCharTick              = 0x5369480; // void ZCharacter::Tick(float dt)
+constexpr uintptr_t kRvaPCTickActor            = 0x3CC5330; // void APlayerController::TickActor(...) — runs EVEN while ESC paused!
+constexpr uintptr_t kRvaBodyApplyHit           = 0x4144B70; // void ZEnemyBodyVoxel::ApplyHit(body, hit, params, out, bSim)
 constexpr uintptr_t kRvaZMoveGetMaxSpeed       = 0x534C660; // float ZCharacterMovementComponent::GetMaxSpeed()
 constexpr uintptr_t kRvaZPSApplyDamage         = 0x53D8330; // void ZPlayerState::ApplyDamage(float dmg01, ...)
 constexpr uintptr_t kRvaZWeaponServerFire      = 0x5A7ED90; // void ZWeaponComponent::ServerFire_Impl(ZShot* shot)
@@ -140,6 +142,31 @@ constexpr uint32_t kEnemyHitBox            = 0x0530; // ZHitBoxComponent* (live 
 constexpr uint32_t kEnemyCurHP             = 0x10E8; // int32 milli-HP (84200 = 84.2 HP, 0 when dead)
 constexpr uint32_t kEnemyMaxHP             = 0x10EC; // int32 milli-HP
 constexpr uint32_t kEnemyCurHPMirror       = 0x1968; // int32 milli-HP mirror
+constexpr uint32_t kEnemyMaxHPMirror       = 0x196C; // int32 milli-HP mirror max
+constexpr uint32_t kBodyCurHPOff           = 0x07E8; // CurHP inside BodyState (ZEnemy + 0x900)
+constexpr uint32_t kHitDescPowerOff        = 0x001A; // uint16 Power inside ZVoxelHitDesc (0x4144B70 rdx)
+
+// ---- Boss Direct BodyBox & Rep Offsets (verified live CL-15448) ----
+constexpr uint32_t kAmalgamBodyBox         = 0x0348; // UBoxComponent* (avoids 8 detached ZAmalgamLimb actors 200m away!)
+constexpr uint32_t kAmalgamHp255           = 0x03CC; // uint8 Rep.Hp255 (Rep@0x3C8 + 0x04)
+constexpr uint32_t kAmalgamDead            = 0x0408; // bool  Rep.bDead (Rep@0x3C8 + 0x40)
+constexpr uint32_t kMeatWagonBodyBox       = 0x0350; // UBoxComponent*
+constexpr uint32_t kMeatWagonHp255         = 0x0398; // uint8 Rep.Hp255 (Rep@0x398 + 0x00)
+constexpr uint32_t kMeatWagonDead          = 0x039F; // bool  Rep.bDead (Rep@0x398 + 0x07)
+constexpr uint32_t kCentipedeBox           = 0x0338; // UBoxComponent*
+constexpr uint32_t kCentipedeDead          = 0x03E2; // bool  Rep.bDead (Rep@0x358 + 0x8A)
+constexpr uint32_t kTurncoatBodyBox        = 0x0358; // UBoxComponent*
+constexpr uint32_t kTurncoatHp255          = 0x03A8; // uint8 Rep.Hp255 (Rep@0x3A0 + 0x08)
+constexpr uint32_t kTurncoatDead           = 0x03AD; // bool  Rep.bDead (Rep@0x3A0 + 0x0D)
+constexpr uint32_t kMusterBodyBox          = 0x0350; // UBoxComponent*
+constexpr uint32_t kMusterHp255            = 0x03A0; // uint8 Rep.Hp255 (Rep@0x398 + 0x08)
+constexpr uint32_t kMusterDead             = 0x03A2; // bool  Rep.bDead (Rep@0x398 + 0x0A)
+constexpr uint32_t kBloodSeedBodyBox       = 0x02D8; // UBoxComponent*
+constexpr uint32_t kBloodSeedHp255         = 0x0308; // uint8 Rep.Hp255 (Rep@0x308 + 0x00)
+constexpr uint32_t kBloodSeedDead          = 0x0309; // bool  Rep.bDead (Rep@0x308 + 0x01)
+constexpr uint32_t kRudolphaBodyBox        = 0x0348; // UBoxComponent*
+constexpr uint32_t kRudolphaHp255          = 0x0389; // uint8 Rep.Hp255 (Rep@0x388 + 0x01)
+constexpr uint32_t kRudolphaDead           = 0x038B; // bool  Rep.bDead (Rep@0x388 + 0x03)
 constexpr uint32_t kEnemyPartsTransBase    = 0x2290; // 11 body parts FTransform (Quat@+0, Trans@+0x20, Scale@+0x40), stride 0x100
 constexpr uint32_t kEnemyPartsBase         = 0x22B0; // 11 body parts world positions, stride 0x100 (double x3)
 constexpr uint32_t kEnemyPartStride        = 0x0100;
