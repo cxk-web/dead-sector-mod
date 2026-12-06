@@ -23,6 +23,7 @@ constexpr uintptr_t kRvaZPSApplyDamage         = 0x53D8330; // void ZPlayerState
 constexpr uintptr_t kRvaZPSSetHealth01         = 0x53DB870; // void ZPlayerState::SetHealth01(float newHp01) — ALL 17 damage/heal callers!
 constexpr uintptr_t kRvaZWeaponServerFire      = 0x5A7ED90; // void ZWeaponComponent::ServerFire_Impl(ZShot* shot)
 constexpr uintptr_t kRvaZWeaponFireOneShot     = 0x5A72C50; // void ZWeaponComponent::FireOneShot(double fireTime) — client raycast!
+constexpr uintptr_t kRvaGetWeaponAmmoDef       = 0x59A7710; // MothAmmoDef* GetWeaponAmmoDef(ZWeaponDef* def, int32 energyOverride)
 constexpr uintptr_t kRvaZMetaPickDraft         = 0x57A8880; // bool ZPlayerMetaComponent::ServerPickDraft_Core(int idx, int rev)
 constexpr uintptr_t kRvaZMetaLookupUpgradeRow  = 0x41D15B0; // const ZFieldUpgradeRow* LookupUpgradeRow(uint8 id)
 constexpr uintptr_t kRvaZMetaApplyUpgradeRow   = 0x41CF280; // void ApplyUpgradeRow(void* modStats, const ZFieldUpgradeRow* row)
@@ -226,9 +227,16 @@ constexpr uint32_t kWepCompReloading       = 0x0131; // bool
 constexpr uint32_t kWepDefId               = 0x0030; // FName
 constexpr uint32_t kWepDefDisplayName      = 0x0038; // FText
 constexpr uint32_t kWepDefFamily           = 0x0048; // FName (Pistol/Smg/Rifle/Shotgun/Sniper/Lmg/Special/Melee/Thrown)
+constexpr uint32_t kWepDefFireModel        = 0x0060; // uint8 (0=Ballistic, 1=Projectile, 2=Melee, 3=Thrown, 4=Beam)
 constexpr uint32_t kWepDefDamage           = 0x0074; // float
 constexpr uint32_t kWepDefRpm              = 0x007C; // float
 constexpr uint32_t kWepDefElementChance    = 0x00B4; // float
+constexpr uint32_t kWepDefProjSpeed        = 0x00BC; // float ZProjectileSpec::SpeedCmS (FireModel == 1)
+constexpr uint32_t kWepDefProjGravity      = 0x00C0; // float ZProjectileSpec::GravityScale (FireModel == 1)
+constexpr uint32_t kAmmoDefMuzzleVel       = 0x003C; // float MothAmmoDef::MuzzleVelocity (m/s)
+constexpr uint32_t kAmmoDefRetained100m    = 0x0040; // float MothAmmoDef::VelocityRetainedAt100m
+constexpr uint32_t kAmmoDefFlightScale     = 0x0048; // float MothAmmoDef::FlightScale (effSpeed = MuzzleVel * FlightScale * 100 cm/s)
+constexpr uint32_t kAmmoDefSyncWindow      = 0x004C; // float MothAmmoDef::SyncWindowSeconds (~0.050s)
 constexpr uint32_t kWepDefSpreadRad        = 0x01B0; // float
 constexpr uint32_t kWepDefAdsSpreadScale   = 0x01B4; // float
 constexpr uint32_t kWepDefRecoilRad        = 0x01B8; // float

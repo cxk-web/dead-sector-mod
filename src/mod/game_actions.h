@@ -45,6 +45,87 @@ inline std::atomic<uintptr_t> g_localPSAtom{0};
 inline std::atomic<uintptr_t> g_localMoveAtom{0};
 inline std::atomic<uintptr_t> g_localWepAtom{0};
 
+// ---- Active Weapon Exact Ballistics Cache (populated on Game Thread from MothAmmoDef / ZProjectileSpec!) ----
+struct WeaponBallistics {
+    uint8_t fireModel   = 0;       // 0=Ballistic, 1=Projectile, 2=Melee, 3=Thrown, 4=Beam
+    float   speedCmS    = 25000.f; // Effective flight speed in cm/s (MuzzleVel * FlightScale * 100 or Proj.SpeedCmS)
+    float   ret100      = 0.85f;   // VelocityRetainedAt100m (air drag)
+    float   syncWinS    = 0.050f;  // MothBallistics SyncWindowSeconds (synchronous steps on fire frame)
+    float   gravityCmS2 = 980.f;   // Gravity in cm/s^2
+    bool    valid       = false;
+};
+
+inline std::mutex g_balMtx;
+inline WeaponBallistics g_activeBallistics{};
+inline std::unordered_map<uintptr_t, WeaponBallistics> g_wepBalCache;
+
+inline WeaponBallistics GetWeaponBallisticsMT(uintptr_t wcomp) {
+    WeaponBallistics out{};
+    if (!ue5::g_base || !wcomp || !ue5::CanRead(wcomp, ds::kWepCompCurrentSlot + 4)) return out;
+    uint8_t curSlot = ue5::SafeRead<uint8_t>(wcomp + ds::kWepCompCurrentSlot);
+    uintptr_t loadPtr = ue5::SafeRead<uintptr_t>(wcomp + ds::kWepCompLoadout);
+    int32_t   loadCnt = ue5::SafeRead<int32_t>(wcomp + ds::kWepCompLoadout + 8);
+    if (!loadPtr || loadCnt <= 0 || curSlot >= loadCnt) return out;
+    uintptr_t def = ue5::SafeRead<uintptr_t>(loadPtr + (uintptr_t)curSlot * 8);
+    if (!ue5::CanRead(def, ds::kWepDefProjGravity + 8)) return out;
+
+    {
+        std::lock_guard<std::mutex> lk(g_balMtx);
+        auto it = g_wepBalCache.find(def);
+        if (it != g_wepBalCache.end()) {
+            g_activeBallistics = it->second;
+            return it->second;
+        }
+    }
+
+    uint8_t fm = ue5::SafeRead<uint8_t>(def + ds::kWepDefFireModel);
+    out.fireModel = fm;
+    if (fm == 0) {
+        using GetAmmoFn = void*(__fastcall*)(void*, int32_t);
+        uintptr_t ammo = (uintptr_t)((GetAmmoFn)(ue5::g_base + ds::kRvaGetWeaponAmmoDef))((void*)def, 0);
+        if (ue5::CanRead(ammo, ds::kAmmoDefSyncWindow + 4)) {
+            float mv   = ue5::SafeRead<float>(ammo + ds::kAmmoDefMuzzleVel);
+            float ret  = ue5::SafeRead<float>(ammo + ds::kAmmoDefRetained100m);
+            float flt  = ue5::SafeRead<float>(ammo + ds::kAmmoDefFlightScale);
+            float sync = ue5::SafeRead<float>(ammo + ds::kAmmoDefSyncWindow);
+            if (flt <= 0.05f || flt > 5.f) flt = 1.f;
+            float eff = mv * flt * 100.f;
+            if (eff >= 2000.f && eff <= 300000.f) out.speedCmS = eff;
+            if (ret >= 0.3f && ret <= 1.f) out.ret100 = ret;
+            out.syncWinS = (sync >= 0.f && sync <= 0.25f) ? sync : 0.050f;
+            out.gravityCmS2 = 980.f;
+        }
+        out.valid = true;
+    } else if (fm == 1) {
+        float pspd  = ue5::SafeRead<float>(def + ds::kWepDefProjSpeed);
+        float pgrav = ue5::SafeRead<float>(def + ds::kWepDefProjGravity);
+        out.speedCmS    = (pspd >= 300.f && pspd <= 200000.f) ? pspd : 3200.f;
+        out.ret100      = 1.f;
+        out.syncWinS    = 0.f;
+        out.gravityCmS2 = (pgrav >= 0.f && pgrav <= 5.f) ? (pgrav * 980.f) : 980.f;
+        out.valid = true;
+    } else {
+        out.speedCmS    = 0.f;
+        out.ret100      = 1.f;
+        out.syncWinS    = 0.f;
+        out.gravityCmS2 = 0.f;
+        out.valid = true;
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(g_balMtx);
+        if (g_wepBalCache.size() > 128) g_wepBalCache.clear();
+        g_wepBalCache[def] = out;
+        g_activeBallistics = out;
+    }
+    return out;
+}
+
+inline WeaponBallistics ReadActiveBallistics() {
+    std::lock_guard<std::mutex> lk(g_balMtx);
+    return g_activeBallistics;
+}
+
 // ---- Main-Thread Job Queue ----
 enum MtJobKind : int {
     JOB_REFILL_AMMO = 1,
@@ -984,10 +1065,12 @@ inline void __fastcall HookZCharTick(void* self, float dt) {
     // Publish authoritative local pointers for movement, damage, and fire hooks
     uintptr_t directPS = ue5::SafeRead<uintptr_t>(ws.localChar + ds::kPawnPlayerState);
     if (!ue5::IsLiveUObject(directPS)) directPS = ws.localPS;
+    uintptr_t localWep = ue5::SafeRead<uintptr_t>(ws.localChar + ds::kCharWeaponComp);
     g_localPCAtom.store(ws.localPC, std::memory_order_relaxed);
     g_localPSAtom.store(directPS, std::memory_order_relaxed);
     g_localMoveAtom.store(ue5::SafeRead<uintptr_t>(ws.localChar + ds::kCharMovement), std::memory_order_relaxed);
-    g_localWepAtom.store(ue5::SafeRead<uintptr_t>(ws.localChar + ds::kCharWeaponComp), std::memory_order_relaxed);
+    g_localWepAtom.store(localWep, std::memory_order_relaxed);
+    if (localWep) GetWeaponBallisticsMT(localWep);
 
     if (g_wantUnloadRestore.load()) {
         ApplyWeaponTuningMT(ws.localChar, true);

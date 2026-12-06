@@ -59,6 +59,8 @@ struct Config {
     bool  aimAutoFire     = false;
     bool  aimDrawFov      = true;
     bool  aimDrawLine     = false;
+    bool  aimPredict      = true;
+    float aimLeadScale    = 1.0f;
     float aimFov          = 180.f;
     float aimStrength     = 5.f;
     int   aimPriority     = 0; // 0=Crosshair, 1=Distance
@@ -70,6 +72,8 @@ struct Config {
     bool  btVisOnly       = false;
     bool  btDrawFov       = true;
     bool  btDrawLine      = false;
+    bool  btPredict       = true;
+    float btLeadScale     = 1.0f;
     float btFov           = 200.f;
     float btChance        = 100.f;
     int   btPriority      = 0;
@@ -206,6 +210,8 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
         { "aimAutoFire", CF_BOOL, &C.aimAutoFire, 0, 1 },
         { "aimDrawFov", CF_BOOL, &C.aimDrawFov, 0, 1 },
         { "aimDrawLine", CF_BOOL, &C.aimDrawLine, 0, 1 },
+        { "aimPredict", CF_BOOL, &C.aimPredict, 0, 1 },
+        { "aimLeadScale", CF_FLOAT, &C.aimLeadScale, 0.f, 2.f },
         { "aimFov", CF_FLOAT, &C.aimFov, 20, 800 },
         { "aimStrength", CF_FLOAT, &C.aimStrength, 0, 10 },
         { "aimPriority", CF_INT, &C.aimPriority, 0, 1 },
@@ -217,6 +223,8 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
         { "btVisOnly", CF_BOOL, &C.btVisOnly, 0, 1 },
         { "btDrawFov", CF_BOOL, &C.btDrawFov, 0, 1 },
         { "btDrawLine", CF_BOOL, &C.btDrawLine, 0, 1 },
+        { "btPredict", CF_BOOL, &C.btPredict, 0, 1 },
+        { "btLeadScale", CF_FLOAT, &C.btLeadScale, 0.f, 2.f },
         { "btFov", CF_FLOAT, &C.btFov, 20, 800 },
         { "btChance", CF_FLOAT, &C.btChance, 0, 100 },
         { "btPriority", CF_INT, &C.btPriority, 0, 1 },

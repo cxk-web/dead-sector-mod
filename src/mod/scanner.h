@@ -102,6 +102,7 @@ inline std::unordered_map<uintptr_t, CachedBounds> g_bossBoundsCache;
 struct EnemySnap {
     uintptr_t actor = 0;
     ue5::Vec3 rootPos{};
+    ue5::Vec3 velocity{};     // Live 3D velocity in cm/s (ZCrowdMovement::Velocity or EMA tracker for Bosses)
     ue5::Vec3 headPos{};      // Exact Part[1] world pos (tracks standing AND short-leg crawlers!)
     ue5::Vec3 chestPos{};     // Exact Part[10] world pos
     ue5::Vec3 pelvisPos{};    // Exact Part[0] world pos
@@ -273,6 +274,64 @@ inline ue5::CamView ReadCameraLive(uintptr_t pc, int screenW, int screenH) {
     return v;
 }
 
+// High-resolution finite-difference velocity estimator (used for Bosses & fallback when CrowdMove vel is 0)
+struct ActorVelSample {
+    ue5::Vec3 pos{};
+    ue5::Vec3 vel{};
+    int64_t   qpc = 0;
+};
+inline std::mutex g_velMtx;
+inline std::unordered_map<uintptr_t, ActorVelSample> g_velTrack;
+
+inline double QpcInvFreq() {
+    static double s_inv = []() {
+        LARGE_INTEGER f{};
+        QueryPerformanceFrequency(&f);
+        return f.QuadPart > 0 ? (1.0 / (double)f.QuadPart) : (1.0 / 10000000.0);
+    }();
+    return s_inv;
+}
+
+inline ue5::Vec3 UpdateActorVelTrack(uintptr_t actor, const ue5::Vec3& pos, bool hasDirectVel, const ue5::Vec3& directVel) {
+    LARGE_INTEGER li{};
+    QueryPerformanceCounter(&li);
+    int64_t now = li.QuadPart;
+    std::lock_guard<std::mutex> lk(g_velMtx);
+    if (g_velTrack.size() > 512) g_velTrack.clear();
+    auto& st = g_velTrack[actor];
+    if (st.qpc == 0) {
+        st.pos = pos;
+        st.vel = hasDirectVel ? directVel : ue5::Vec3{ 0.0, 0.0, 0.0 };
+        st.qpc = now;
+        return st.vel;
+    }
+    double dt = (double)(now - st.qpc) * QpcInvFreq();
+    if (hasDirectVel) {
+        st.pos = pos;
+        st.vel = directVel;
+        st.qpc = now;
+        return directVel;
+    }
+    if (dt >= 0.004) {
+        if (dt <= 0.25) {
+            ue5::Vec3 dp = pos - st.pos;
+            ue5::Vec3 rawV = dp * (1.0 / dt);
+            double spd = rawV.Length();
+            if (std::isfinite(spd) && spd <= 3500.0) {
+                st.vel = st.vel * 0.50 + rawV * 0.50;
+                if (st.vel.Length() < 8.0) st.vel = { 0.0, 0.0, 0.0 };
+            } else {
+                st.vel = { 0.0, 0.0, 0.0 };
+            }
+        } else {
+            st.vel = { 0.0, 0.0, 0.0 };
+        }
+        st.pos = pos;
+        st.qpc = now;
+    }
+    return st.vel;
+}
+
 // Live-refresh a single ZEnemy's world coordinates & scaled HitBox OBB (0.002ms per enemy!)
 inline bool RefreshZEnemyLive(EnemySnap& es, const ue5::Vec3& refPos) {
     uintptr_t e = es.actor;
@@ -338,6 +397,20 @@ inline bool RefreshZEnemyLive(EnemySnap& es, const ue5::Vec3& refPos) {
     es.headPos   = readPart(ds::kEnemyPartHead,   fbHead);
     es.chestPos  = readPart(ds::kEnemyPartTorso,  fbTorso);
     es.pelvisPos = readPart(ds::kEnemyPartPelvis, fbPelvis);
+
+    // Live 3D velocity: prefer zero-lag ZCrowdMovement::Velocity (+0xE0), fallback to EMA tracker
+    ue5::Vec3 directVel{ 0.0, 0.0, 0.0 };
+    bool hasDirectVel = false;
+    uintptr_t cm = ue5::SafeRead<uintptr_t>(e + ds::kEnemyCrowdMove);
+    if (ue5::CanRead(cm, ds::kMoveVelocity + 24)) {
+        ue5::Vec3 v = ue5::SafeRead<ue5::Vec3>(cm + ds::kMoveVelocity);
+        double spd = v.Length();
+        if (std::isfinite(spd) && spd >= 5.0 && spd <= 3500.0) {
+            directVel = v;
+            hasDirectVel = true;
+        }
+    }
+    es.velocity = UpdateActorVelTrack(e, root, hasDirectVel, directVel);
     return true;
 }
 
@@ -496,6 +569,7 @@ inline bool RefreshBossLive(EnemySnap& es, const ue5::Vec3& refPos) {
             es.pelvisPos = { root.x, root.y, root.z - 15.0 };
         }
     }
+    es.velocity = UpdateActorVelTrack(e, es.boxCenter, false, {});
     return true;
 }
 

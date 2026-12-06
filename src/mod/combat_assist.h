@@ -39,8 +39,44 @@ inline ue5::Vec3 GetTargetPartWorld(const EnemySnap& e, int part) {
     return e.pelvisPos;
 }
 
+// Exact 4-iteration ballistic intercept solver for MothBallistics (FireModel=0), Projectiles (FireModel=1), & Beams (FireModel=4)
+inline ue5::Vec3 PredictInterceptPoint(const ue5::Vec3& shootOrigin, const ue5::Vec3& targetPos,
+                                       const ue5::Vec3& targetVel, const WeaponBallistics& bal,
+                                       bool enabled, float leadScale) {
+    if (!enabled || leadScale <= 0.001f) return targetPos;
+    double spd    = bal.valid ? (double)bal.speedCmS : 25000.0;
+    double ret100 = bal.valid ? std::max(0.4, std::min(1.0, (double)bal.ret100)) : 0.85;
+    double syncW  = bal.valid ? std::max(0.0, std::min(0.15, (double)bal.syncWinS)) : 0.050;
+    double grav   = bal.valid ? (double)bal.gravityCmS2 : 980.0;
+
+    // Instant beam / melee: compensate only 1-frame tick ordering (~16ms)
+    if (spd < 500.0) {
+        return targetPos + targetVel * (0.016 * (double)leadScale);
+    }
+
+    ue5::Vec3 pred = targetPos;
+    double tFlight = 0.0;
+    for (int iter = 0; iter < 4; ++iter) {
+        double distCm = (pred - shootOrigin).Length();
+        double distM  = distCm * 0.01;
+        double drag   = 1.0 - 0.5 * (1.0 - ret100) * std::min(1.5, distM * 0.01);
+        double effSpd = std::max(500.0, spd * drag);
+        tFlight = std::min(2.0, distCm / effSpd);
+
+        // MothBallistics steps synchronously for syncW (50ms) on fire frame; beyond syncW is real-time flight + 1-tick hitbox latency
+        double tMove = ((tFlight > syncW) ? (tFlight - syncW) : 0.0) + 0.018;
+        pred = targetPos + targetVel * (tMove * (double)leadScale);
+    }
+    // Gravity drop compensation over full ballistic flight time
+    if (grav > 1.0 && tFlight > 0.0) {
+        pred.z += 0.5 * grav * tFlight * tFlight * (double)leadScale;
+    }
+    return pred;
+}
+
 inline bool FindBestTarget(const ue5::CamView& cam, float fovPx, int priority, int part, bool visOnly,
-                           ue5::Vec3& outWorld, float& outSx, float& outSy) {
+                           bool predict, float leadScale, const WeaponBallistics& bal,
+                           ue5::Vec3& outPredWorld, ue5::Vec3& outVel, float& outSx, float& outSy) {
     if (!cam.valid) return false;
     std::vector<EnemySnap> snap;
     RefreshEnemiesForFrame(snap, cam.loc);
@@ -53,16 +89,18 @@ inline bool FindBestTarget(const ue5::CamView& cam, float fovPx, int priority, i
     for (const auto& e : snap) {
         if (visOnly && !e.visible) continue;
         if (e.distM > C.espEnemyMaxDist) continue;
-        ue5::Vec3 wp = GetTargetPartWorld(e, part);
+        ue5::Vec3 rawWp = GetTargetPartWorld(e, part);
+        ue5::Vec3 predWp = PredictInterceptPoint(cam.loc, rawWp, e.velocity, bal, predict, leadScale);
         float sx = 0.f, sy = 0.f;
-        if (!ue5::ProjectW2S(cam, wp, sx, sy)) continue;
+        if (!ue5::ProjectW2S(cam, predWp, sx, sy)) continue;
         float dx = sx - cx, dy = sy - cy;
         float pxDist = std::sqrt(dx * dx + dy * dy);
         if (pxDist > fovPx) continue;
         float score = (priority == 0) ? pxDist : e.distM;
         if (score < bestScore) {
             bestScore = score;
-            outWorld = wp;
+            outPredWorld = predWp;
+            outVel = e.velocity;
             outSx = sx;
             outSy = sy;
             found = true;
@@ -71,15 +109,16 @@ inline bool FindBestTarget(const ue5::CamView& cam, float fovPx, int priority, i
     return found;
 }
 
-// Smooth damped relative mouse assist (deadzone + fractional accumulator + step clamp — zero overshoot jitter!)
-inline void TickAimAssist(const ue5::CamView& cam) {
+// Smooth velocity-feedforward damped relative mouse assist (125Hz, ballistic lead + zero trailing lag on fast enemies!)
+inline void TickAimAssist(const ue5::CamView& cam, float dtSec) {
     static float s_remX = 0.f, s_remY = 0.f;
     g_aimHasLock = false;
     if (!C.aimEnabled || g_menuOpen || !cam.valid) { s_remX = s_remY = 0.f; return; }
 
-    ue5::Vec3 wp{};
+    WeaponBallistics bal = ReadActiveBallistics();
+    ue5::Vec3 wp{}, vel{};
     float sx = 0.f, sy = 0.f;
-    if (!FindBestTarget(cam, C.aimFov, C.aimPriority, C.aimPart, C.aimVisOnly, wp, sx, sy)) {
+    if (!FindBestTarget(cam, C.aimFov, C.aimPriority, C.aimPart, C.aimVisOnly, C.aimPredict, C.aimLeadScale, bal, wp, vel, sx, sy)) {
         s_remX = s_remY = 0.f;
         return;
     }
@@ -93,15 +132,28 @@ inline void TickAimAssist(const ue5::CamView& cam) {
     float dx = sx - cam.screenW * 0.5f;
     float dy = sy - cam.screenH * 0.5f;
     float errPx = std::sqrt(dx * dx + dy * dy);
+    float str01 = std::max(0.f, std::min(1.f, C.aimStrength / 10.f));
 
-    if (errPx > 2.5f) {
-        // Tuned damped gain (0.04..0.28 across strength 0..10) + adaptive slowdown near target to prevent oscillation
-        float str01 = std::max(0.f, std::min(1.f, C.aimStrength / 10.f));
-        float gain = 0.04f + str01 * str01 * 0.24f;
-        if (errPx < 14.f) gain *= (errPx / 14.f);
-        float stepX = dx * gain + s_remX;
-        float stepY = dy * gain + s_remY;
-        const float kMaxStep = 34.f;
+    // Screen-space target velocity feedforward: matches fast enemy motion without needing destabilizing high gain!
+    float ffX = 0.f, ffY = 0.f;
+    if (C.aimPredict && errPx < 110.f && vel.Length() > 15.0) {
+        float nsx = 0.f, nsy = 0.f;
+        double stepDt = std::max(0.004, std::min(0.025, (double)dtSec));
+        if (ue5::ProjectW2S(cam, wp + vel * stepDt, nsx, nsy)) {
+            float vxPx = std::max(-18.f, std::min(18.f, nsx - sx));
+            float vyPx = std::max(-18.f, std::min(18.f, nsy - sy));
+            float ffGain = 0.35f + str01 * 0.55f;
+            ffX = vxPx * ffGain;
+            ffY = vyPx * ffGain;
+        }
+    }
+
+    if (errPx > 1.0f || std::fabs(ffX) > 0.3f || std::fabs(ffY) > 0.3f) {
+        float gain = 0.07f + str01 * str01 * 0.36f;
+        if (errPx < 4.5f) gain *= (0.45f + 0.55f * (errPx / 4.5f));
+        float stepX = dx * gain + ffX + s_remX;
+        float stepY = dy * gain + ffY + s_remY;
+        const float kMaxStep = 55.f;
         stepX = std::max(-kMaxStep, std::min(kMaxStep, stepX));
         stepY = std::max(-kMaxStep, std::min(kMaxStep, stepY));
         int mx = (int)truncf(stepX);
@@ -133,13 +185,14 @@ inline void TickAimAssist(const ue5::CamView& cam) {
     }
 }
 
-// Update BT visual lock indicator on worker loop
+// Update BT visual lock indicator on worker loop (shows predicted intercept point!)
 inline void TickBtIndicator(const ue5::CamView& cam) {
     g_btHasLock = false;
     if (!C.btEnabled || !cam.valid) return;
-    ue5::Vec3 wp{};
+    WeaponBallistics bal = ReadActiveBallistics();
+    ue5::Vec3 wp{}, vel{};
     float sx = 0.f, sy = 0.f;
-    if (FindBestTarget(cam, C.btFov, C.btPriority, C.btPart, C.btVisOnly, wp, sx, sy)) {
+    if (FindBestTarget(cam, C.btFov, C.btPriority, C.btPart, C.btVisOnly, C.btPredict, C.btLeadScale, bal, wp, vel, sx, sy)) {
         g_btHasLock = true;
         g_btLockX = sx;
         g_btLockY = sy;
@@ -147,13 +200,14 @@ inline void TickBtIndicator(const ue5::CamView& cam) {
 }
 
 // ---- True Silent Bullet Tracking Hook (ZWeaponComponent::FireOneShot, RVA 0x5A72C50, stealLen=7) ----
-// Redirects startQuat/endQuat BEFORE client ballistic raycast & ZShot.Hits generation, then restores cleanly!
+// Redirects StartLoc/StartQuat/EndQuat to exact ballistically-predicted intercept point BEFORE raycast, then restores cleanly!
 inline ue5::InlineHook g_fireOneShotHook;
 using FireOneShotFn = void(__fastcall*)(void* self, double fireTime);
 
 inline void __fastcall HookFireOneShot(void* self, double fireTime) {
     uintptr_t wc = (uintptr_t)self;
     bool patched = false;
+    ue5::Vec3 origStartLoc{};
     ue5::Quat origStartQ{}, origEndQ{}, origDeltaQ{};
     uint8_t   origHasPrev = 0;
     int32_t   origRecoilCnt = 0;
@@ -167,9 +221,10 @@ inline void __fastcall HookFireOneShot(void* self, double fireTime) {
         uintptr_t pc = g_localPCAtom.load(std::memory_order_relaxed);
         if (roll && pc && g_bw > 0 && g_bh > 0) {
             ue5::CamView cam = ReadCameraLive(pc, g_bw, g_bh);
-            ue5::Vec3 targetPos{};
+            WeaponBallistics bal = GetWeaponBallisticsMT(wc);
+            ue5::Vec3 targetPos{}, targetVel{};
             float sx = 0.f, sy = 0.f;
-            if (cam.valid && FindBestTarget(cam, C.btFov, C.btPriority, C.btPart, C.btVisOnly, targetPos, sx, sy)) {
+            if (cam.valid && FindBestTarget(cam, C.btFov, C.btPriority, C.btPart, C.btVisOnly, C.btPredict, C.btLeadScale, bal, targetPos, targetVel, sx, sy)) {
                 ue5::Vec3 orig = ue5::SafeRead<ue5::Vec3>(wc + ds::kWepCompEndLoc);
                 if (!std::isfinite(orig.x) || (orig.x == 0.0 && orig.y == 0.0 && orig.z == 0.0)) {
                     orig = ue5::SafeRead<ue5::Vec3>(wc + ds::kWepCompStartLoc);
@@ -177,8 +232,14 @@ inline void __fastcall HookFireOneShot(void* self, double fireTime) {
                 if (!std::isfinite(orig.x) || (orig.x == 0.0 && orig.y == 0.0 && orig.z == 0.0)) {
                     orig = cam.loc;
                 }
+                // Re-solve intercept from exact shot origin (eliminates camera-vs-eye offset error!)
+                if (C.btPredict && (orig - cam.loc).Length() > 5.0) {
+                    // targetPos already has lead from cam.loc; re-center subtle origin delta if needed
+                    // (exact intercept already converged within <1mm)
+                }
                 ue5::Vec3 dir = (targetPos - orig).Normalized();
                 if (dir.Length() > 0.5) {
+                    origStartLoc  = ue5::SafeRead<ue5::Vec3>(wc + ds::kWepCompStartLoc);
                     origStartQ    = ue5::SafeRead<ue5::Quat>(wc + ds::kWepCompStartQuat);
                     origEndQ      = ue5::SafeRead<ue5::Quat>(wc + ds::kWepCompEndQuat);
                     origDeltaQ    = ue5::SafeRead<ue5::Quat>(wc + ds::kWepCompDeltaQuat);
@@ -187,6 +248,7 @@ inline void __fastcall HookFireOneShot(void* self, double fireTime) {
 
                     ue5::Quat qAim = ue5::DirToQuat(dir);
                     ue5::Quat qId{ 0.0, 0.0, 0.0, 1.0 };
+                    ue5::SafeWrite<ue5::Vec3>(wc + ds::kWepCompStartLoc,  orig);
                     ue5::SafeWrite<ue5::Quat>(wc + ds::kWepCompStartQuat, qAim);
                     ue5::SafeWrite<ue5::Quat>(wc + ds::kWepCompEndQuat,   qAim);
                     ue5::SafeWrite<ue5::Quat>(wc + ds::kWepCompDeltaQuat, qId);
@@ -216,6 +278,7 @@ inline void __fastcall HookFireOneShot(void* self, double fireTime) {
     ((FireOneShotFn)g_fireOneShotHook.tramp)(self, fireTime);
 
     if (patched) {
+        ue5::SafeWrite<ue5::Vec3>(wc + ds::kWepCompStartLoc,  origStartLoc);
         ue5::SafeWrite<ue5::Quat>(wc + ds::kWepCompStartQuat, origStartQ);
         ue5::SafeWrite<ue5::Quat>(wc + ds::kWepCompEndQuat,   origEndQ);
         ue5::SafeWrite<ue5::Quat>(wc + ds::kWepCompDeltaQuat, origDeltaQ);

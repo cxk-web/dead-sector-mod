@@ -134,7 +134,7 @@ static void DrawMenu(Graphics& g, int w, int h) {
         liveEnemyCnt = (int)g_enemySnap.size();
     }
     wchar_t vbuf[64];
-    swprintf(vbuf, 64, T(L"v1.4 UE5  |  目标 %d", L"v1.4 UE5  |  目標 %d", L"v1.4 UE5  |  Targets %d"), liveEnemyCnt);
+    swprintf(vbuf, 64, T(L"v1.5 UE5  |  目标 %d", L"v1.5 UE5  |  目標 %d", L"v1.5 UE5  |  Targets %d"), liveEnemyCnt);
     Text(g, vbuf, RectF(x + mw - 256, y + 6, 232, 50), TextC(), g_fontSB, false, true);
 
     // Header drag trigger (explicitly excluding language capsule)
@@ -536,14 +536,15 @@ static DWORD WINAPI WorkerThread(LPVOID) {
             }
         }
 
-        // Combat assist (~60Hz, reading LIVE camera right before aiming!)
-        if (now - lastCombat >= 16) {
+        // Combat assist (~125Hz for crisp fast-target tracking, reading LIVE camera right before aiming!)
+        if (now - lastCombat >= 8) {
+            float combatDt = (lastCombat > 0) ? ((float)(now - lastCombat) * 0.001f) : 0.008f;
             lastCombat = now;
             ue5::CamView cam{};
             uintptr_t localPC = g_localPCAtom.load(std::memory_order_relaxed);
             if (localPC && cw > 0 && ch > 0) cam = ReadCameraLive(localPC, cw, ch);
             if (cam.valid || g_cam.Read(cam)) {
-                TickAimAssist(cam);
+                TickAimAssist(cam, combatDt);
                 TickBtIndicator(cam);
             }
         }
@@ -554,7 +555,7 @@ static DWORD WINAPI WorkerThread(LPVOID) {
             lastRender = now;
             RenderFrame();
         }
-        Sleep(4);
+        Sleep((C.aimEnabled && !g_menuOpen) ? 2 : 4);
     }
 
     // ---- Ordered Safe Unload Sequence ----

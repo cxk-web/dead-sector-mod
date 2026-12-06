@@ -234,9 +234,11 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         Toggle(g, x, y, w, T(L"开启自瞄", L"開啟自瞄", L"Enable Aimbot"), &C.aimEnabled); y += 44.f;
         Toggle(g, x, y, w, T(L"自动扳机", L"自動扳機", L"Auto Fire"), &C.aimAutoFire); y += 44.f;
         Toggle(g, x, y, w, T(L"显示范围圈", L"顯示範圍圈", L"Draw FOV Circle"), &C.aimDrawFov); y += 44.f;
-        Toggle(g, x, y, w, T(L"自瞄准线", L"自瞄準線", L"Draw Lock Line"), &C.aimDrawLine); y += 48.f;
+        Toggle(g, x, y, w, T(L"自瞄准线", L"自瞄準線", L"Draw Lock Line"), &C.aimDrawLine); y += 44.f;
+        Toggle(g, x, y, w, T(L"弹道提前量预判（含下坠补偿）", L"彈道提前量預判（含下墜補償）", L"Ballistic Lead Prediction"), &C.aimPredict); y += 48.f;
         SliderReset(g, x, y, w, T(L"范围圈大小", L"範圍圈大小", L"FOV Radius"), &C.aimFov, 20.f, 800.f, L"%.0f px", 180.f); y += 54.f;
-        SliderReset(g, x, y, w, T(L"自瞄强度", L"自瞄強度", L"Aim Strength"), &C.aimStrength, 0.f, 10.f, L"%.1f", 5.f);
+        SliderReset(g, x, y, w, T(L"自瞄强度", L"自瞄強度", L"Aim Strength"), &C.aimStrength, 0.f, 10.f, L"%.1f", 5.f); y += 54.f;
+        SliderReset(g, x, y, w, T(L"提前量倍率", L"提前量倍率", L"Lead Scale"), &C.aimLeadScale, 0.f, 2.f, L"x%.2f", 1.f);
 
         DrawCardBox(g, rx, cy, rw, 360.f);
         float ry = cy + 14.f, rix = rx + 14.f, riw = rw - 28.f;
@@ -263,9 +265,11 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         SectionTitle(g, x, y, w, T(L"子弹追踪（静默弹道）", L"子彈追蹤（靜默彈道）", L"Bullet Tracking (Silent)")); y += 34.f;
         Toggle(g, x, y, w, T(L"开启子弹追踪", L"開啟子彈追蹤", L"Enable Bullet Track"), &C.btEnabled); y += 44.f;
         Toggle(g, x, y, w, T(L"显示子追范围圈", L"顯示子追範圍圈", L"Draw BT FOV Circle"), &C.btDrawFov); y += 44.f;
-        Toggle(g, x, y, w, T(L"显示子追准线", L"顯示子追準線", L"Draw BT Lock Line"), &C.btDrawLine); y += 48.f;
+        Toggle(g, x, y, w, T(L"显示子追准线", L"顯示子追準線", L"Draw BT Lock Line"), &C.btDrawLine); y += 44.f;
+        Toggle(g, x, y, w, T(L"弹道提前量预判（含下坠补偿）", L"彈道提前量預判（含下墜補償）", L"Ballistic Lead Prediction"), &C.btPredict); y += 48.f;
         SliderReset(g, x, y, w, T(L"子追范围圈", L"子追範圍圈", L"BT FOV Radius"), &C.btFov, 20.f, 800.f, L"%.0f px", 200.f); y += 54.f;
-        SliderReset(g, x, y, w, T(L"子追命中概率", L"子追命中機率", L"BT Hit Chance"), &C.btChance, 0.f, 100.f, L"%.0f%%", 100.f);
+        SliderReset(g, x, y, w, T(L"子追命中概率", L"子追命中機率", L"BT Hit Chance"), &C.btChance, 0.f, 100.f, L"%.0f%%", 100.f); y += 54.f;
+        SliderReset(g, x, y, w, T(L"提前量倍率", L"提前量倍率", L"Lead Scale"), &C.btLeadScale, 0.f, 2.f, L"x%.2f", 1.f);
 
         DrawCardBox(g, rx, cy, rw, 340.f);
         float ry = cy + 14.f, rix = rx + 14.f, riw = rw - 28.f;
