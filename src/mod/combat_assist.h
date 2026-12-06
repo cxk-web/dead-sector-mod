@@ -160,7 +160,8 @@ inline void __fastcall HookServerFire(void* self, ZShotParam* shot) {
 
 inline bool InstallServerFireHook() {
     if (!ue5::g_base) return false;
-    return ue5::InstallInlineHook(g_serverFireHook, ue5::g_base + ds::kRvaZWeaponServerFire, (void*)&HookServerFire, 10);
+    static const uint8_t kPro[6] = { 0x40, 0x55, 0x53, 0x56, 0x41, 0x54 };
+    return ue5::InstallInlineHook(g_serverFireHook, ue5::g_base + ds::kRvaZWeaponServerFire, (void*)&HookServerFire, 10, kPro, sizeof(kPro));
 }
 
 } // namespace ds_mod

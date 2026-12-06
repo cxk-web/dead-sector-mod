@@ -414,8 +414,15 @@ inline uintptr_t AllocNearCave(uintptr_t nearAddr, size_t size = 4096) {
     return 0;
 }
 
-inline bool InstallInlineHook(InlineHook& hk, uintptr_t target, void* detour, size_t stealLen) {
+inline bool InstallInlineHook(InlineHook& hk, uintptr_t target, void* detour, size_t stealLen,
+                              const uint8_t* expectBytes = nullptr, size_t expectLen = 0) {
     if (hk.active || !target || !detour || stealLen < 5 || stealLen > 24) return false;
+    if (!CanRead(target, stealLen)) return false;
+    uint8_t b0 = *(const uint8_t*)target;
+    if (b0 == 0xE9 || b0 == 0xEB || b0 == 0xFF) return false; // Refuse double-hook!
+    if (expectBytes && expectLen > 0 && std::memcmp((const void*)target, expectBytes, expectLen) != 0) {
+        return false; // Refuse mismatched prologue (e.g. after game update)
+    }
     uintptr_t cave = AllocNearCave(target, 4096);
     if (!cave) return false;
 

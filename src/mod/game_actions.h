@@ -592,7 +592,8 @@ inline void __fastcall HookZCharTick(void* self, float dt) {
 
 inline bool InstallGameTickHook() {
     if (!ue5::g_base) return false;
-    return ue5::InstallInlineHook(g_charTickHook, ue5::g_base + ds::kRvaZCharTick, (void*)&HookZCharTick, 9);
+    static const uint8_t kPro[5] = { 0x48, 0x8B, 0xC4, 0x55, 0x53 };
+    return ue5::InstallInlineHook(g_charTickHook, ue5::g_base + ds::kRvaZCharTick, (void*)&HookZCharTick, 9, kPro, sizeof(kPro));
 }
 
 } // namespace ds_mod
