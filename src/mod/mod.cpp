@@ -134,7 +134,7 @@ static void DrawMenu(Graphics& g, int w, int h) {
         liveEnemyCnt = (int)g_enemySnap.size();
     }
     wchar_t vbuf[64];
-    swprintf(vbuf, 64, T(L"v1.3 UE5  |  目标 %d", L"v1.3 UE5  |  目標 %d", L"v1.3 UE5  |  Targets %d"), liveEnemyCnt);
+    swprintf(vbuf, 64, T(L"v1.4 UE5  |  目标 %d", L"v1.4 UE5  |  目標 %d", L"v1.4 UE5  |  Targets %d"), liveEnemyCnt);
     Text(g, vbuf, RectF(x + mw - 256, y + 6, 232, 50), TextC(), g_fontSB, false, true);
 
     // Header drag trigger (explicitly excluding language capsule)
@@ -560,7 +560,7 @@ static DWORD WINAPI WorkerThread(LPVOID) {
     // ---- Ordered Safe Unload Sequence ----
     // 1) Disable all active toggles & wait for Game Thread restoration
     C.espEnemy = C.espWeapon = C.espProp = C.aimEnabled = C.btEnabled = false;
-    C.godMode = C.infMag = C.infReserve = C.noRecoil = C.noSpread = false;
+    C.godMode = C.skillNoCooldown = C.infGrenades = C.infMag = C.infReserve = C.noRecoil = C.noSpread = false;
     C.freezeEnemies = C.oneHitKill = C.flyMode = C.noclipMode = C.thirdPerson = C.infPoints = false;
     g_wantUnloadRestore.store(true);
     for (int i = 0; i < 20 && !g_unloadRestoreDone.load(); ++i) Sleep(10);

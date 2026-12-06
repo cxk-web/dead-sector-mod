@@ -59,6 +59,8 @@ enum MtJobKind : int {
     JOB_POWER_ON,
     JOB_OPEN_DOORS,
     JOB_ADD_POINTS,
+    JOB_SUMMON_AIRCRATE,
+    JOB_SUMMON_SUPPLY_DROP,
     JOB_TP_PLAYERS_HERE,
     JOB_RESTORE_ALL
 };
@@ -411,6 +413,203 @@ inline void ApplyPlayerAndMoveMT(const WorldSnap& ws, float dt, bool forceRestor
     }
 }
 
+// ---- Skill No Cooldown (ZClassAbilityComponent) & Infinite Grenades (ZArsenalKit) ----
+inline void ApplySkillAndGrenadeMT(const WorldSnap& ws, bool forceRestore = false) {
+    if (!ue5::g_base) return;
+
+    // 1) GAS global IgnoreCooldowns CVar toggle + live ZClassAbilityComponent slot/ultimate refresh
+    static bool s_prevNoCd = false;
+    bool wantNoCd = !forceRestore && C.skillNoCooldown;
+    if (wantNoCd != s_prevNoCd) {
+        uint8_t* pCvar = (uint8_t*)(ue5::g_base + ds::kRvaAbilityIgnoreCD);
+        if (!IsBadWritePtr(pCvar, 1)) *pCvar = wantNoCd ? 1 : 0;
+        s_prevNoCd = wantNoCd;
+    }
+    if (wantNoCd && ws.localAbility && ue5::IsLiveUObject(ws.localAbility)) {
+        // Check if any skill slot has a non-zero FullAt cooldown timestamp
+        bool anyCd = false;
+        uintptr_t slPtr = ue5::SafeRead<uintptr_t>(ws.localAbility + ds::kAbilitySlots);
+        int32_t   slCnt = ue5::SafeRead<int32_t>(ws.localAbility + ds::kAbilitySlots + 8);
+        if (slPtr && slCnt > 0 && slCnt <= 16) {
+            for (int i = 0; i < slCnt; ++i) {
+                if (ue5::SafeRead<double>(slPtr + (uintptr_t)i * 0x20) > 0.0) { anyCd = true; break; }
+            }
+        }
+        if (anyCd) {
+            using AbilityCheatFn = void(__fastcall*)(void*, uint8_t, int32_t);
+            ScopedDevFlag guard;
+            ((AbilityCheatFn)(ue5::g_base + ds::kRvaAbilityCheatCore))((void*)ws.localAbility, 2, 0);
+        }
+        // Keep UltimateCharge at 1.0 (100%)
+        uintptr_t attrs = ue5::SafeRead<uintptr_t>(ws.localAbility + ds::kAbilityAttributes);
+        if (ue5::CanRead(attrs, ds::kAttrUltChargeCur + 4)) {
+            float ult = ue5::SafeRead<float>(attrs + ds::kAttrUltChargeCur);
+            if (ult < 0.999f) {
+                using SetUltFn = void(__fastcall*)(void*, float);
+                ((SetUltFn)(ue5::g_base + ds::kRvaAbilitySetUltCharge))((void*)ws.localAbility, 1.f);
+            }
+        }
+    }
+
+    // 2) Infinite Grenades on ZArsenalKit (native AddGrenades updates HUD + server replication cleanly!)
+    if (!forceRestore && C.infGrenades) {
+        uintptr_t kit = ws.localArsenal;
+        if (!ue5::IsLiveUObject(kit) && ws.localPS && ue5::IsLiveUObject(ws.localPS)) {
+            using GetKitFn = void*(__fastcall*)(void*);
+            kit = (uintptr_t)((GetKitFn)(ue5::g_base + ds::kRvaArsenalGetOrCreate))((void*)ws.localPS);
+        }
+        if (ue5::IsLiveUObject(kit) && ue5::CanRead(kit, ds::kArsenalMaxGrenades + 4)) {
+            int32_t cur = ue5::SafeRead<int32_t>(kit + ds::kArsenalGrenades);
+            int32_t mx  = ue5::SafeRead<int32_t>(kit + ds::kArsenalMaxGrenades);
+            if (mx <= 0) mx = 4;
+            if (cur < mx) {
+                using AddGrenFn = int32_t(__fastcall*)(void*, int32_t);
+                ((AddGrenFn)(ue5::g_base + ds::kRvaArsenalAddGrenades))((void*)kit, mx - cur);
+            }
+        }
+    }
+}
+
+// ---- Native Airdrop Crate (ZAirCrate) & Supply Drop (ZSupplyDrop) Spawners ----
+struct alignas(16) NativeFTransform {
+    double qx, qy, qz, qw;
+    double tx, ty, tz, tpad;
+    double sx, sy, sz, spad;
+};
+
+inline double GetServerWorldTimeMT(uintptr_t world, uintptr_t gs) {
+    if (gs && ue5::IsLiveUObject(gs)) {
+        uintptr_t vt = ue5::SafeRead<uintptr_t>(gs);
+        uintptr_t fn = vt ? ue5::SafeRead<uintptr_t>(vt + ds::kVOffGSGetWorldTime) : 0;
+        if (fn > 0x10000) {
+            using GetTimeFn = double(__fastcall*)(void*);
+            double t = ((GetTimeFn)fn)((void*)gs);
+            if (std::isfinite(t) && t >= 0.0) return t;
+        }
+    }
+    return world ? ue5::SafeRead<double>(world + ds::kWorldTimeSeconds) : 0.0;
+}
+
+inline bool ComputeFrontSpawnPos(const WorldSnap& ws, double forwardDistCm, double zOffsetCm, ue5::Vec3& outPos) {
+    if (!ws.localChar || !ue5::IsLiveUObject(ws.localChar)) return false;
+    uintptr_t root = ue5::SafeRead<uintptr_t>(ws.localChar + ds::kActorRootComp);
+    if (!ue5::CanRead(root, ds::kSceneCompToWorld + 0x38)) return false;
+    ue5::Vec3 pPos = ue5::SafeRead<ue5::Vec3>(root + ds::kSceneCompToWorld + 0x20);
+    ue5::CamView cam{};
+    ue5::Vec3 fwd{ 1.0, 0.0, 0.0 };
+    if (g_cam.Read(cam) && cam.valid) {
+        fwd = { cam.forward.x, cam.forward.y, 0.0 };
+        double len = sqrt(fwd.x * fwd.x + fwd.y * fwd.y);
+        if (len > 0.01) { fwd.x /= len; fwd.y /= len; }
+        else fwd = { 1.0, 0.0, 0.0 };
+    }
+    outPos = { pPos.x + fwd.x * forwardDistCm, pPos.y + fwd.y * forwardDistCm, pPos.z + zOffsetCm };
+    return true;
+}
+
+inline bool SummonAirCrateMT(const WorldSnap& ws, bool instantDrop) {
+    if (!ue5::g_base || !ws.world || !ue5::IsLiveUObject(ws.world)) return false;
+    ue5::Vec3 site{};
+    if (!ComputeFrontSpawnPos(ws, 260.0, -88.0, site)) return false;
+
+    using StaticClsFn = void*(__fastcall*)();
+    void* crateCls = ((StaticClsFn)(ue5::g_base + ds::kRvaAirCrateStaticClass))();
+    if (!crateCls) return false;
+
+    alignas(16) uint8_t params[0x90]{};
+    using ParamsCtorFn = void(__fastcall*)(void*);
+    ((ParamsCtorFn)(ue5::g_base + ds::kRvaSpawnParamsCtor))(params);
+    params[0x30] = 1;    // AlwaysSpawn
+    params[0x31] = 1;    // bDeferConstruction
+    params[0x32] |= 4;   // bNoFail
+
+    ue5::Vec3 fallFrom = instantDrop ? site : ue5::Vec3{ site.x, site.y, site.z + 1200.0 };
+    NativeFTransform xf{};
+    xf.qw = 1.0;
+    xf.tx = fallFrom.x; xf.ty = fallFrom.y; xf.tz = fallFrom.z;
+    xf.sx = 1.0; xf.sy = 1.0; xf.sz = 1.0;
+
+    using SpawnActorFn = void*(__fastcall*)(void*, void*, const void*, const void*);
+    void* crate = ((SpawnActorFn)(ue5::g_base + ds::kRvaWorldSpawnActor))((void*)ws.world, crateCls, &xf, params);
+    if (!crate) return false;
+
+    uintptr_t cAddr = (uintptr_t)crate;
+    ue5::SafeWrite<int32_t>(cAddr + 0x2B8, -1);
+    ue5::SafeWrite<int32_t>(cAddr + 0x2BC, 0);
+    ue5::SafeWrite<uint8_t>(cAddr + ds::kAirCratePresent, 1);
+
+    int32_t seed = (int32_t)(GetTickCount() ^ 0x5A3C19U);
+    using InitLootFn = void(__fastcall*)(void*, uint8_t, int32_t);
+    ((InitLootFn)(ue5::g_base + ds::kRvaAirCrateInitLoot))(crate, 2, seed);
+
+    // Pull default RunEvent AirCrate parameters from game config if present, with safe fallbacks
+    uint64_t evId = 0;
+    uint64_t landSnd = 0;
+    int32_t tier = 3;
+    double fallS = instantDrop ? 0.0 : 2.0;
+    double lifeS = 300.0;
+    using GetCfgFn = void*(__fastcall*)();
+    uintptr_t cfg = (uintptr_t)((GetCfgFn)(ue5::g_base + ds::kRvaRunEventsGetConfig))();
+    if (ue5::CanRead(cfg, 0x1C8)) {
+        uintptr_t rArr = ue5::SafeRead<uintptr_t>(cfg + 0x1B8);
+        int32_t   rCnt = ue5::SafeRead<int32_t>(cfg + 0x1C0);
+        if (rArr && rCnt > 0 && rCnt <= 64) {
+            evId    = ue5::SafeRead<uint64_t>(rArr + 0x00);
+            int32_t t = ue5::SafeRead<int32_t>(rArr + 0x58);
+            if (t >= 1) tier = t;
+            landSnd = ue5::SafeRead<uint64_t>(rArr + 0x64);
+        }
+        double cfgLife = ue5::SafeRead<double>(cfg + 0x1B0);
+        if (std::isfinite(cfgLife) && cfgLife >= 10.0) lifeS = cfgLife;
+    }
+    if (!evId) {
+        ue5::FName fn = ue5::FindFNameByText("supply");
+        evId = ((uint64_t)(uint32_t)fn.number << 32) | (uint32_t)fn.compIdx;
+    }
+    if (!landSnd) {
+        ue5::FName fn = ue5::FindFNameByText("event.supply.land");
+        landSnd = ((uint64_t)(uint32_t)fn.number << 32) | (uint32_t)fn.compIdx;
+    }
+
+    double nowS = GetServerWorldTimeMT(ws.world, ws.gameState);
+    int32_t rnd = ws.round > 0 ? ws.round : 1;
+    using ConfigFallFn = void(__fastcall*)(void*, uint64_t, int32_t, int32_t, const ue5::Vec3*, const ue5::Vec3*, double, double, uint64_t, double);
+    ((ConfigFallFn)(ue5::g_base + ds::kRvaAirCrateConfigureFall))(crate, evId, rnd, tier, &fallFrom, &site, nowS, fallS, landSnd, lifeS);
+
+    using FinishSpawnFn = void(__fastcall*)(void*, const void*, uint8_t, void*, uint8_t);
+    ((FinishSpawnFn)(ue5::g_base + ds::kRvaActorFinishSpawning))(crate, &xf, 0, nullptr, 0);
+    return true;
+}
+
+inline bool SummonSupplyDropMT(const WorldSnap& ws, uint8_t kind) {
+    if (!ue5::g_base || !ws.world || !ue5::IsLiveUObject(ws.world)) return false;
+    ue5::Vec3 pos{};
+    if (!ComputeFrontSpawnPos(ws, 200.0, -55.0, pos)) return false;
+
+    using StaticClsFn = void*(__fastcall*)();
+    void* dropCls = ((StaticClsFn)(ue5::g_base + ds::kRvaSupplyDropStaticClass))();
+    if (!dropCls) return false;
+
+    alignas(16) uint8_t params[0x90]{};
+    using ParamsCtorFn = void(__fastcall*)(void*);
+    ((ParamsCtorFn)(ue5::g_base + ds::kRvaSpawnParamsCtor))(params);
+    params[0x30] = 1; // AlwaysSpawn
+
+    NativeFTransform xf{};
+    xf.qw = 1.0;
+    xf.tx = pos.x; xf.ty = pos.y; xf.tz = pos.z;
+    xf.sx = 1.0; xf.sy = 1.0; xf.sz = 1.0;
+
+    using SpawnActorFn = void*(__fastcall*)(void*, void*, const void*, const void*);
+    void* drop = ((SpawnActorFn)(ue5::g_base + ds::kRvaWorldSpawnActor))((void*)ws.world, dropCls, &xf, params);
+    if (!drop) return false;
+
+    if (kind > 6) kind = 0;
+    using DropInitFn = void(__fastcall*)(void*, uint8_t);
+    ((DropInitFn)(ue5::g_base + ds::kRvaSupplyDropInit))(drop, kind);
+    return true;
+}
+
 inline std::atomic<bool> g_mtJobsBusy{false};
 
 // ---- Execute queued Main-Thread Jobs ----
@@ -517,10 +716,27 @@ inline void ProcessMtJobs(const WorldSnap& ws) {
                     ue5::SafeWrite<int32_t>(ws.localPS + ds::kPSPoints, cur + job.argI);
                 }
                 break;
+            case JOB_SUMMON_AIRCRATE:
+                if (SummonAirCrateMT(ws, job.argI != 0)) {
+                    ShowToast(job.argI != 0
+                        ? T(L"空投补给箱已直接落地前方", L"空投補給箱已直接落地前方", L"Air Crate dropped ahead")
+                        : T(L"已召唤空投补给箱（伞降中）", L"已召喚空投補給箱（傘降中）", L"Air Crate inbound (parachuting)"));
+                } else {
+                    ShowToast(T(L"空投召唤失败（需在对局中且为房主）", L"空投召喚失敗（需在對局中且為房主）", L"Air Crate summon failed (Host/In-match)"));
+                }
+                break;
+            case JOB_SUMMON_SUPPLY_DROP:
+                if (SummonSupplyDropMT(ws, (uint8_t)job.argI)) {
+                    ShowToast(T(L"已在前方召唤战地补给", L"已在前方召喚戰地補給", L"Supply Drop spawned ahead"));
+                } else {
+                    ShowToast(T(L"补给召唤失败（需在对局中且为房主）", L"補給召喚失敗（需在對局中且為房主）", L"Supply Drop failed (Host/In-match)"));
+                }
+                break;
             case JOB_RESTORE_ALL:
                 ApplyWeaponTuningMT(ws.localChar, true);
                 ApplyEnemyTuningMT(true);
                 ApplyPlayerAndMoveMT(ws, 0.f, true);
+                ApplySkillAndGrenadeMT(ws, true);
                 g_unloadRestoreDone.store(true);
                 break;
             default: break;
@@ -598,17 +814,12 @@ inline bool IsLocalPlayerStatePtr(void* ps) {
 
 inline thread_local bool t_inPSApplyDmg = false;
 
-// ---- ZPlayerState::ApplyDamage Hook (0x53D8330, stealLen=9) — Custom Max HP & Bulletproof God Mode ----
+// ---- ZPlayerState::ApplyDamage Hook (0x53D8330, stealLen=9) — Bulletproof God Mode ----
 inline ue5::InlineHook g_psApplyDamageHook;
 using PSApplyDamageFn = void(__fastcall*)(void* self, float dmg01, void* a3, void* a4, void* a5, uint64_t a6);
 
 inline void __fastcall HookPSApplyDamage(void* self, float dmg01, void* a3, void* a4, void* a5, uint64_t a6) {
-    if (IsLocalPlayerStatePtr(self) && dmg01 > 0.f) {
-        if (C.godMode) return;
-        if (C.useCustomMaxHp && C.customMaxHp >= 10.f) {
-            dmg01 *= (100.f / C.customMaxHp);
-        }
-    }
+    if (IsLocalPlayerStatePtr(self) && dmg01 > 0.f && C.godMode) return;
     bool prev = t_inPSApplyDmg;
     t_inPSApplyDmg = true;
     ((PSApplyDamageFn)g_psApplyDamageHook.tramp)(self, dmg01, a3, a4, a5, a6);
@@ -621,22 +832,14 @@ inline bool InstallPSApplyDamageHook() {
     return ue5::InstallInlineHook(g_psApplyDamageHook, ue5::g_base + ds::kRvaZPSApplyDamage, (void*)&HookPSApplyDamage, 9, kPro, sizeof(kPro));
 }
 
-// ---- ZPlayerState::SetHealth01 Hook (0x53DB870, stealLen=10) — Catches ALL 15 direct Boss/Hazard HP drops! ----
+// ---- ZPlayerState::SetHealth01 Hook (0x53DB870, stealLen=10) — Blocks ALL 15 direct Boss/Hazard HP drops in God Mode! ----
 inline ue5::InlineHook g_psSetHealth01Hook;
 using PSSetHealth01Fn = void(__fastcall*)(void* self, float newHp01);
 
 inline void __fastcall HookPSSetHealth01(void* self, float newHp01) {
-    if (!t_inPSApplyDmg && IsLocalPlayerStatePtr(self)) {
+    if (!t_inPSApplyDmg && C.godMode && IsLocalPlayerStatePtr(self)) {
         float curHp01 = ue5::SafeRead<float>((uintptr_t)self + ds::kPSHealth01);
-        if (newHp01 < curHp01) {
-            if (C.godMode) {
-                newHp01 = std::max(curHp01, 1.f);
-            } else if (C.useCustomMaxHp && C.customMaxHp >= 10.f) {
-                float delta = curHp01 - newHp01;
-                newHp01 = curHp01 - delta * (100.f / C.customMaxHp);
-                if (newHp01 < 0.f) newHp01 = 0.f;
-            }
-        }
+        if (newHp01 < curHp01) newHp01 = std::max(curHp01, 1.f);
     }
     ((PSSetHealth01Fn)g_psSetHealth01Hook.tramp)(self, newHp01);
 }
@@ -748,6 +951,7 @@ inline void __fastcall HookPCTickActor(void* self, float dt, int32_t tickType, v
             ApplyWeaponTuningMT(ws.localChar, true);
             ApplyEnemyTuningMT(true);
             ApplyPlayerAndMoveMT(ws, dt, true);
+            ApplySkillAndGrenadeMT(ws, true);
             g_unloadRestoreDone.store(true);
             return;
         }
@@ -789,6 +993,7 @@ inline void __fastcall HookZCharTick(void* self, float dt) {
         ApplyWeaponTuningMT(ws.localChar, true);
         ApplyEnemyTuningMT(true);
         ApplyPlayerAndMoveMT(ws, dt, true);
+        ApplySkillAndGrenadeMT(ws, true);
         g_unloadRestoreDone.store(true);
         return;
     }
@@ -797,6 +1002,7 @@ inline void __fastcall HookZCharTick(void* self, float dt) {
     if (C.infMag || C.infReserve) RefillAmmoMT(ws.localChar, C.infMag, C.infReserve);
     ApplyWeaponTuningMT(ws.localChar, false);
     ApplyPlayerAndMoveMT(ws, dt, false);
+    ApplySkillAndGrenadeMT(ws, false);
 
     // Throttle enemy tuning, boss bounds refresh, projection calibration, and auto-clear
     static ULONGLONG s_lastEnemyTune = 0;

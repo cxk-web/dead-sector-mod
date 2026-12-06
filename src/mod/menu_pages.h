@@ -32,6 +32,7 @@ inline int g_armPage = 0;
 inline int g_armSelIdx = 0;
 
 inline int g_summonKindIdx = 0;
+inline int g_supplyDropKind = 0;
 
 struct ColorItemDef {
     const wchar_t* sc;
@@ -291,6 +292,7 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         SectionTitle(g, x, y, w, T(L"武器基础调校", L"武器基礎調校", L"Weapon Tuning")); y += 34.f;
         Toggle(g, x, y, w, T(L"无限弹夹", L"無限彈夾", L"Infinite Magazine"), &C.infMag); y += 44.f;
         Toggle(g, x, y, w, T(L"无限备弹", L"無限備彈", L"Infinite Reserve"), &C.infReserve); y += 44.f;
+        Toggle(g, x, y, w, T(L"无限手雷", L"無限手雷", L"Infinite Grenades"), &C.infGrenades); y += 44.f;
         Toggle(g, x, y, w, T(L"无后坐力", L"無後座力", L"No Recoil"), &C.noRecoil); y += 44.f;
         Toggle(g, x, y, w, T(L"无扩散", L"無擴散", L"No Spread"), &C.noSpread); y += 48.f;
         SliderReset(g, x, y, w, T(L"武器伤害倍率", L"武器傷害倍率", L"Damage Multiplier"), &C.wepDamageMul, 0.1f, 50.f, L"x%.2f", 1.f); y += 54.f;
@@ -552,41 +554,67 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
     else if (page == PAGE_PLAYER) {
         DrawCardBox(g, cx, cy, lw, ch - 8.f);
         float y = cy + 14.f, x = cx + 14.f, w = lw - 28.f;
-        SectionTitle(g, x, y, w, T(L"玩家生存与属性", L"玩家生存與屬性", L"Player Status")); y += 34.f;
+        SectionTitle(g, x, y, w, T(L"玩家生存与技能", L"玩家生存與技能", L"Player Status & Skills")); y += 34.f;
         Toggle(g, x, y, w, T(L"无敌模式 (God Mode)", L"無敵模式 (God Mode)", L"God Mode"), &C.godMode); y += 44.f;
-        Toggle(g, x, y, w, T(L"启用自定义最大血量", L"啟用自訂最大血量", L"Enable Custom Max HP"), &C.useCustomMaxHp); y += 44.f;
-        float prevMaxHp = C.customMaxHp;
-        NumericInputReset(g, x, y, w, T(L"自定义最大血量", L"自訂最大血量", L"Custom Max HP"), &C.customMaxHp, 10.f, 999999.f, 100.f, L""); y += 54.f;
-        if (g_editFloatPtr == &C.customMaxHp && fabsf(C.customMaxHp - prevMaxHp) > 0.01f) {
-            C.useCustomMaxHp = true;
-        }
+        Toggle(g, x, y, w, T(L"技能无冷却（含大招满充能）", L"技能無冷卻（含大招滿充能）", L"Skill No Cooldown + Full Ult"), &C.skillNoCooldown); y += 44.f;
+        Toggle(g, x, y, w, T(L"手雷无限（自动补满）", L"手雷無限（自動補滿）", L"Infinite Grenades"), &C.infGrenades); y += 48.f;
         SliderReset(g, x, y, w, T(L"玩家移速倍率", L"玩家移速倍率", L"Move Speed Mul"), &C.playerSpeedMul, 1.f, 20.f, L"x%.2f", 1.f); y += 54.f;
         Toggle(g, x, y, w, T(L"无限点数（关闭自动还原）", L"無限點數（關閉自動還原）", L"Infinite Points (Reversible)"), &C.infPoints); y += 48.f;
         if (Button(g, x, y, w, T(L"+10,000 点数", L"+10,000 點數", L"+10,000 Points"))) {
             QueueJob(JOB_ADD_POINTS, 10000);
         }
 
-        DrawCardBox(g, rx, cy, rw, 300.f);
+        DrawCardBox(g, rx, cy, rw, ch - 8.f);
         float ry = cy + 14.f, rix = rx + 14.f, riw = rw - 28.f;
-        SectionTitle(g, rix, ry, riw, T(L"局内快捷行动", L"局內快捷行動", L"World Actions")); ry += 36.f;
-        if (Button(g, rix, ry, riw, T(L"立即复活 / 回满血", L"立即復活 / 回滿血", L"Instant Revive & Full Heal"), 40.f)) {
+        SectionTitle(g, rix, ry, riw, T(L"局内快捷行动与空投召唤", L"局內快捷行動與空投召喚", L"World Actions & Airdrops")); ry += 36.f;
+        if (Button(g, rix, ry, riw, T(L"立即复活 / 回满血", L"立即復活 / 回滿血", L"Instant Revive & Full Heal"), 38.f)) {
             QueueJob(JOB_REVIVE_HEAL);
         }
+        ry += 46.f;
+        float hw = (riw - 10.f) * 0.5f;
+        if (Button(g, rix, ry, hw, T(L"召唤空投补给箱（伞降）", L"召喚空投補給箱（傘降）", L"Call Airdrop Crate"), 40.f)) {
+            QueueJob(JOB_SUMMON_AIRCRATE, 0);
+        }
+        if (Button(g, rix + hw + 10.f, ry, hw, T(L"空投补给箱（立即落地）", L"空投補給箱（立即落地）", L"Drop Crate Instant"), 40.f)) {
+            QueueJob(JOB_SUMMON_AIRCRATE, 1);
+        }
+        ry += 50.f;
+        SectionTitle(g, rix, ry, riw, T(L"召唤战地补给掉落 (ZSupplyDrop)", L"召喚戰地補給掉落 (ZSupplyDrop)", L"Summon Supply Pickup")); ry += 32.f;
+        const wchar_t* sRow1[4] = {
+            T(L"弹药", L"彈藥", L"Ammo"),
+            T(L"生命", L"生命", L"Health"),
+            T(L"手雷", L"手雷", L"Grenade"),
+            T(L"点数", L"點數", L"Points")
+        };
+        const wchar_t* sRow2[3] = {
+            T(L"双倍点数", L"雙倍點數", L"Double"),
+            T(L"核弹清屏", L"核彈清屏", L"Nuke"),
+            T(L"物资补给", L"物資補給", L"Supplies")
+        };
+        int sr1 = (g_supplyDropKind < 4) ? g_supplyDropKind : -1;
+        int sr2 = (g_supplyDropKind >= 4) ? (g_supplyDropKind - 4) : -1;
+        int osr1 = sr1, osr2 = sr2;
+        SegmentedRow(g, rix, ry, riw, sRow1, 4, &sr1, 30.f); ry += 36.f;
+        SegmentedRow(g, rix, ry, riw, sRow2, 3, &sr2, 30.f); ry += 38.f;
+        if (sr1 != osr1 && sr1 >= 0) g_supplyDropKind = sr1;
+        else if (sr2 != osr2 && sr2 >= 0) g_supplyDropKind = sr2 + 4;
+        if (Button(g, rix, ry, riw, T(L"在前方生成选中补给掉落", L"在前方生成選中補給掉落", L"Spawn Selected Supply Drop"), 38.f)) {
+            QueueJob(JOB_SUMMON_SUPPLY_DROP, g_supplyDropKind);
+        }
         ry += 48.f;
-        if (Button(g, rix, ry, riw, T(L"全图通电 (bFieldPower)", L"全圖通電 (bFieldPower)", L"Activate Field Power"), 40.f)) {
+        if (Button(g, rix, ry, hw, T(L"全图通电", L"全圖通電", L"Field Power ON"), 36.f)) {
             QueueJob(JOB_POWER_ON);
         }
-        ry += 48.f;
-        if (Button(g, rix, ry, riw, T(L"打开全部区域门 (ZSectorDoor)", L"打開全部區域門 (ZSectorDoor)", L"Open All Sector Doors"), 40.f)) {
+        if (Button(g, rix + hw + 10.f, ry, hw, T(L"打开全部区域门", L"打開全部區域門", L"Open All Doors"), 36.f)) {
             QueueJob(JOB_OPEN_DOORS);
         }
-        ry += 56.f;
-        wchar_t pinfo[128];
-        swprintf(pinfo, 128, T(L"当前血量：%.0f / %.0f   |   点数：%d   |   电源：%ls",
-                               L"目前血量：%.0f / %.0f   |   點數：%d   |   電源：%ls",
-                               L"HP: %.0f / %.0f  |  Pts: %d  |  Power: %ls"),
-                 ws.hp, ws.maxHp, ws.points, ws.fieldPower ? T(L"已通电", L"已通電", L"ON") : T(L"未通电", L"未通電", L"OFF"));
-        Text(g, pinfo, RectF(rix, ry, riw, 30.f), ValueC(), g_fontS);
+        ry += 46.f;
+        wchar_t pinfo[160];
+        swprintf(pinfo, 160, T(L"血量：%.0f%%  |  手雷：%d/%d  |  点数：%d  |  电源：%ls",
+                               L"血量：%.0f%%  |  手雷：%d/%d  |  點數：%d  |  電源：%ls",
+                               L"HP: %.0f%% | Gren: %d/%d | Pts: %d | Pwr: %ls"),
+                 ws.hp, ws.grenades, ws.maxGrenades, ws.points, ws.fieldPower ? T(L"开", L"開", L"ON") : T(L"关", L"關", L"OFF"));
+        Text(g, pinfo, RectF(rix, ry, riw, 28.f), ValueC(), g_fontS);
     }
 
     // =========================================================================

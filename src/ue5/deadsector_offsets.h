@@ -11,6 +11,7 @@ constexpr uintptr_t kRvaGObjects          = 0x8AB8220; // FUObjectArray.ObjObjec
 constexpr uintptr_t kRvaGWorld            = 0x8C442C8; // UWorld* GWorld
 constexpr uintptr_t kRvaProcessEvent      = 0x1299DC0; // UObject::ProcessEvent (VTable index 72 / +0x240)
 constexpr uintptr_t kRvaCheatShippingFlag = 0x8C8AE04; // uint8 bIsShipping checked by ZCheatComponent guard (0x50EAD80)
+constexpr uintptr_t kRvaAbilityIgnoreCD   = 0x8C6E848; // uint8 GIgnoreAbilitySystemCooldowns (GAS CVar)
 
 // ---- Key Native Function RVAs (CL-15448) ----
 constexpr uintptr_t kRvaZEnemyForcedDeath      = 0x515C920; // void ZEnemy::ForcedDeath(void* cause)
@@ -31,12 +32,26 @@ constexpr uintptr_t kRvaZCheatSetHealth        = 0x53A4820; // ZCheatComponent::
 constexpr uintptr_t kRvaZCheatSetAmmo          = 0x53A40D0; // ZCheatComponent::ServerSetAmmo_Impl(bool bOn, int tag)
 constexpr uintptr_t kRvaZCheatSpawn            = 0x53A4C00; // ZCheatComponent::ServerSpawn_Impl(FName id, int tag)
 constexpr uintptr_t kRvaZCheatGive             = 0x53A3730; // ZCheatComponent::ServerGive_Impl(FName id, int tag)
+constexpr uintptr_t kRvaAbilityCheatCore       = 0x5006C90; // void ZClassAbilityComponent::ServerCheat_Core(u8 cmd, int arg) [1=Ult, 2=ResetCD]
+constexpr uintptr_t kRvaAbilitySetUltCharge    = 0x502ADC0; // void ZClassAbilityComponent::SetUltimateCharge(float charge01)
+constexpr uintptr_t kRvaArsenalGetOrCreate     = 0x59B2E00; // ZArsenalKit* GetOrCreateArsenalKit(ZPlayerState* ps)
+constexpr uintptr_t kRvaArsenalAddGrenades     = 0x59A6DD0; // int32 ZArsenalKit::AddGrenades(int32 delta)
+constexpr uintptr_t kRvaSpawnParamsCtor        = 0x3F84F00; // void FActorSpawnParameters::FActorSpawnParameters()
+constexpr uintptr_t kRvaWorldSpawnActor        = 0x3A2BA60; // AActor* UWorld::SpawnActor(UClass*, const FTransform*, const FActorSpawnParameters&)
+constexpr uintptr_t kRvaActorFinishSpawning    = 0x3466990; // void AActor::FinishSpawning(const FTransform&, bool bIsDef, FComponentInstanceDataCache*, u8 mode)
+constexpr uintptr_t kRvaAirCrateStaticClass    = 0x4D80730; // UClass* ZAirCrate::StaticClass()
+constexpr uintptr_t kRvaAirCrateInitLoot       = 0x583EEA0; // void ZAirCrate::InitLoot(u8 mode, int32 seed)
+constexpr uintptr_t kRvaAirCrateConfigureFall  = 0x5858A20; // void ZAirCrate::ConfigureFall(FName evId, i32 round, i32 tier, Vec3* from, Vec3* site, d fallAt, d fallS, FName snd, d lifeS)
+constexpr uintptr_t kRvaSupplyDropStaticClass  = 0x50604E0; // UClass* ZSupplyDrop::StaticClass()
+constexpr uintptr_t kRvaSupplyDropInit         = 0x508F700; // void ZSupplyDrop::Init(u8 kind 0..6)
+constexpr uintptr_t kRvaRunEventsGetConfig     = 0x41B1B30; // const void* GetRunEventsConfig()
 constexpr uintptr_t kRvaActorSetEnableCol      = 0x3477370; // void AActor::SetActorEnableCollision(bool bEnable)
 constexpr uintptr_t kRvaProjectWorldToScreen   = 0x38E9190; // bool UGameplayStatics::ProjectWorldToScreen(PC*, FVector*, FVector2D*, bool)
 
 // ---- Key Native VTable Byte Offsets (CL-15448) ----
 constexpr uint32_t kVOffActorGetBounds         = 0x0358; // void AActor::GetActorBounds(bool bOnlyCol, FVector& Orig, FVector& Ext, bool bChild)
 constexpr uint32_t kVOffMoveSetMode            = 0x0650; // void UCharacterMovementComponent::SetMovementMode(uint8 mode, uint8 custom)
+constexpr uint32_t kVOffGSGetWorldTime         = 0x0768; // double AGameStateBase::GetServerWorldTimeSeconds()
 constexpr uint32_t kVOffPrimSetColEnabled      = 0x0778; // void UPrimitiveComponent::SetCollisionEnabled(uint8 newType)
 
 // ---- FUObjectArray / UObject / UStruct / FField ----
@@ -64,6 +79,7 @@ constexpr uint32_t kWorldAuthorityGameMode = 0x01A8;
 constexpr uint32_t kWorldGameState         = 0x01B0;
 constexpr uint32_t kWorldLevels            = 0x01C8;
 constexpr uint32_t kWorldGameInstance      = 0x0228;
+constexpr uint32_t kWorldTimeSeconds       = 0x0840; // double UWorld::TimeSeconds
 constexpr uint32_t kLevelActors            = 0x00A0; // TArray<AActor*>
 
 constexpr uint32_t kActorFlags60           = 0x0060; // bit 0x80 = bHidden
@@ -234,5 +250,12 @@ constexpr uint32_t kAirCratePresent        = 0x03C0; // bool bPresent
 constexpr uint32_t kUpgradesAssetRows      = 0x0060; // ZUpgradesAsset + 0x28(Rules) + 0x38(Upgrades) -> TArray<ZFieldUpgradeRow> (stride 0x38)
 constexpr uint32_t kCheatInfAmmo           = 0x00C8; // bool
 constexpr uint32_t kCheatInfHealth         = 0x00C9; // bool
+
+// ---- ZClassAbilityComponent & ZArsenalKit (verified live CL-15448) ----
+constexpr uint32_t kAbilitySlots           = 0x1450; // TArray<ZSkillSlotNet> (stride 0x20: double FullAt@+0x00)
+constexpr uint32_t kAbilityAttributes      = 0x1488; // ZClassAttributeSet*
+constexpr uint32_t kAttrUltChargeCur       = 0x0044; // UltimateCharge (+0x38) -> CurrentValue (+0x0C)
+constexpr uint32_t kArsenalGrenades        = 0x00D8; // int32 Grenades
+constexpr uint32_t kArsenalMaxGrenades     = 0x00DC; // int32 MaxGrenades
 
 } // namespace ds

@@ -80,6 +80,7 @@ struct Config {
     // ---- 5. Weapon Tuning ----
     bool  infMag          = false;
     bool  infReserve      = false;
+    bool  infGrenades     = false;
     bool  noRecoil        = false;
     bool  noSpread        = false;
     float wepDamageMul    = 1.f;
@@ -99,8 +100,7 @@ struct Config {
 
     // ---- 7. Player State & Movement (No Loop) ----
     bool  godMode         = false;
-    float customMaxHp     = 110.f;
-    bool  useCustomMaxHp  = false;
+    bool  skillNoCooldown = false;
     float playerSpeedMul  = 1.f;
     float pointsMul       = 1.f;
     bool  infPoints       = false;
@@ -226,6 +226,7 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
 
         { "infMag", CF_BOOL, &C.infMag, 0, 1 },
         { "infReserve", CF_BOOL, &C.infReserve, 0, 1 },
+        { "infGrenades", CF_BOOL, &C.infGrenades, 0, 1 },
         { "noRecoil", CF_BOOL, &C.noRecoil, 0, 1 },
         { "noSpread", CF_BOOL, &C.noSpread, 0, 1 },
         { "wepDamageMul", CF_FLOAT, &C.wepDamageMul, 0.1f, 50.f },
@@ -242,8 +243,7 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
         { "autoClear", CF_BOOL, &C.autoClear, 0, 1 },
 
         { "godMode", CF_BOOL, &C.godMode, 0, 1 },
-        { "customMaxHp", CF_FLOAT, &C.customMaxHp, 10.f, 999999.f },
-        { "useCustomMaxHp", CF_BOOL, &C.useCustomMaxHp, 0, 1 },
+        { "skillNoCooldown", CF_BOOL, &C.skillNoCooldown, 0, 1 },
         { "playerSpeedMul", CF_FLOAT, &C.playerSpeedMul, 1.f, 20.f },
         { "pointsMul", CF_FLOAT, &C.pointsMul, 0.1f, 100.f },
         { "infPoints", CF_BOOL, &C.infPoints, 0, 1 },

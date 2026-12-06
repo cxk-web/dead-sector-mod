@@ -28,6 +28,8 @@ struct ClassCache {
     uintptr_t clsZUpgradesAsset = 0;
     uintptr_t clsZPlayerMeta = 0;
     uintptr_t clsZCheat = 0;
+    uintptr_t clsZClassAbility = 0;
+    uintptr_t clsZArsenalKit = 0;
     uintptr_t clsZSectorDoor = 0;
     uintptr_t clsZAmalgam = 0;
     uintptr_t clsZCentipede = 0;
@@ -61,6 +63,8 @@ inline void ResolveClassesOnce() {
     GCls.clsZUpgradesAsset    = ue5::FindObjectByName("ZUpgradesAsset", "Class");
     GCls.clsZPlayerMeta       = ue5::FindObjectByName("ZPlayerMetaComponent", "Class");
     GCls.clsZCheat            = ue5::FindObjectByName("ZCheatComponent", "Class");
+    GCls.clsZClassAbility     = ue5::FindObjectByName("ZClassAbilityComponent", "Class");
+    GCls.clsZArsenalKit       = ue5::FindObjectByName("ZArsenalKit", "Class");
     GCls.clsZSectorDoor       = ue5::FindObjectByName("ZSectorDoor", "Class");
     GCls.clsZAmalgam          = ue5::FindObjectByName("ZAmalgam", "Class");
     GCls.clsZCentipede        = ue5::FindObjectByName("ZCentipede", "Class");
@@ -179,6 +183,8 @@ struct WorldSnap {
     uintptr_t localPS = 0;
     uintptr_t localMeta = 0;
     uintptr_t localCheat = 0;
+    uintptr_t localAbility = 0;
+    uintptr_t localArsenal = 0;
     uintptr_t gameState = 0;
     bool      inMatch = false;
     bool      isHost = true;
@@ -186,7 +192,9 @@ struct WorldSnap {
     int       enemiesLeft = 0;
     int       points = 0;
     float     hp = 0.f;
-    float     maxHp = 110.f;
+    float     maxHp = 100.f;
+    int       grenades = 0;
+    int       maxGrenades = 0;
     bool      fieldPower = false;
     int       upgradeStacks[33]{};
     std::vector<PlayerEntry> players;
@@ -627,9 +635,8 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
         if (ws.localPS) {
             ws.points = ue5::SafeRead<int32_t>(ws.localPS + ds::kPSPoints);
             float hp01 = ue5::SafeRead<float>(ws.localPS + ds::kPSHealth01);
-            float effMax = C.useCustomMaxHp ? std::max(10.f, C.customMaxHp) : 100.f;
-            ws.maxHp = effMax;
-            ws.hp = std::max(0.f, std::min(1.f, hp01)) * effMax;
+            ws.maxHp = 100.f;
+            ws.hp = std::max(0.f, std::min(1.f, hp01)) * 100.f;
         }
     }
 
@@ -658,9 +665,8 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
                     if (!ws.localPS || psOwner == ws.localPC) {
                         ws.localPS = ps;
                         ws.points = pe.points;
-                        float effMax = C.useCustomMaxHp ? std::max(10.f, C.customMaxHp) : 100.f;
-                        ws.maxHp = effMax;
-                        ws.hp = std::max(0.f, std::min(1.f, pe.hp01)) * effMax;
+                        ws.maxHp = 100.f;
+                        ws.hp = std::max(0.f, std::min(1.f, pe.hp01)) * 100.f;
                         pe.isLocal = true;
                     }
                 }
@@ -669,48 +675,46 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
         }
     }
 
-    // Locate ZPlayerMetaComponent (outer = localPS) & ZCheatComponent (outer = localPC) lazily
-    static uintptr_t s_cachedMeta = 0, s_cachedCheat = 0;
-    if (!ue5::IsLiveUObject(s_cachedMeta) || ue5::SafeRead<uintptr_t>(s_cachedMeta + ds::kUObjOuterOff) != ws.localPS) {
-        s_cachedMeta = 0;
-        if (ws.localPS && GCls.clsZPlayerMeta) {
-            uintptr_t chunks = ue5::SafeRead<uintptr_t>(ue5::g_base + ds::kRvaGObjects);
-            int32_t numEl = ue5::SafeRead<int32_t>(ue5::g_base + ds::kRvaGObjects + ds::kGObjectsNumElemsOff);
-            int32_t numCh = ue5::SafeRead<int32_t>(ue5::g_base + ds::kRvaGObjects + ds::kGObjectsNumChunksOff);
-            for (int ci = 0; ci < numCh && !s_cachedMeta; ++ci) {
-                uintptr_t ch = ue5::SafeRead<uintptr_t>(chunks + (uintptr_t)ci * 8);
-                int cnt = std::min(65536, numEl - ci * 65536);
-                for (int i = 0; i < cnt; ++i) {
-                    uintptr_t u = ue5::SafeRead<uintptr_t>(ch + (uintptr_t)i * ds::kFUObjectItemStride + ds::kFUObjectItemObjOff);
-                    if (!u) continue;
-                    if (ue5::SafeRead<uintptr_t>(u + ds::kUObjOuterOff) == ws.localPS && ue5::GetObjClass(u) == GCls.clsZPlayerMeta) {
-                        s_cachedMeta = u; break;
-                    }
+    // Locate ZPlayerMetaComponent, ZClassAbilityComponent, ZArsenalKit (outer = localPS) & ZCheatComponent (outer = localPC) lazily
+    static uintptr_t s_cachedMeta = 0, s_cachedCheat = 0, s_cachedAbility = 0, s_cachedArsenal = 0;
+    bool needMeta    = !ue5::IsLiveUObject(s_cachedMeta)    || ue5::SafeRead<uintptr_t>(s_cachedMeta    + ds::kUObjOuterOff) != ws.localPS;
+    bool needAbility = !ue5::IsLiveUObject(s_cachedAbility) || ue5::SafeRead<uintptr_t>(s_cachedAbility + ds::kUObjOuterOff) != ws.localPS;
+    bool needArsenal = !ue5::IsLiveUObject(s_cachedArsenal) || ue5::SafeRead<uintptr_t>(s_cachedArsenal + ds::kUObjOuterOff) != ws.localPS;
+    bool needCheat   = !ue5::IsLiveUObject(s_cachedCheat)   || ue5::SafeRead<uintptr_t>(s_cachedCheat   + ds::kUObjOuterOff) != ws.localPC;
+    if (needMeta)    s_cachedMeta = 0;
+    if (needAbility) s_cachedAbility = 0;
+    if (needArsenal) s_cachedArsenal = 0;
+    if (needCheat)   s_cachedCheat = 0;
+    if ((needMeta || needAbility || needArsenal || needCheat) && (ws.localPS || ws.localPC)) {
+        uintptr_t chunks = ue5::SafeRead<uintptr_t>(ue5::g_base + ds::kRvaGObjects);
+        int32_t numEl = ue5::SafeRead<int32_t>(ue5::g_base + ds::kRvaGObjects + ds::kGObjectsNumElemsOff);
+        int32_t numCh = ue5::SafeRead<int32_t>(ue5::g_base + ds::kRvaGObjects + ds::kGObjectsNumChunksOff);
+        for (int ci = 0; ci < numCh && (needMeta || needAbility || needArsenal || needCheat); ++ci) {
+            uintptr_t ch = ue5::SafeRead<uintptr_t>(chunks + (uintptr_t)ci * 8);
+            int cnt = std::min(65536, numEl - ci * 65536);
+            for (int i = 0; i < cnt; ++i) {
+                uintptr_t u = ue5::SafeRead<uintptr_t>(ch + (uintptr_t)i * ds::kFUObjectItemStride + ds::kFUObjectItemObjOff);
+                if (!u) continue;
+                uintptr_t outer = ue5::SafeRead<uintptr_t>(u + ds::kUObjOuterOff);
+                if (ws.localPS && outer == ws.localPS) {
+                    uintptr_t uc = ue5::GetObjClass(u);
+                    if (needMeta && GCls.clsZPlayerMeta && uc == GCls.clsZPlayerMeta) { s_cachedMeta = u; needMeta = false; }
+                    else if (needAbility && GCls.clsZClassAbility && uc == GCls.clsZClassAbility) { s_cachedAbility = u; needAbility = false; }
+                    else if (needArsenal && GCls.clsZArsenalKit && uc == GCls.clsZArsenalKit) { s_cachedArsenal = u; needArsenal = false; }
+                } else if (needCheat && ws.localPC && outer == ws.localPC && GCls.clsZCheat && ue5::GetObjClass(u) == GCls.clsZCheat) {
+                    s_cachedCheat = u; needCheat = false;
                 }
             }
         }
     }
-    if (!ue5::IsLiveUObject(s_cachedCheat) || ue5::SafeRead<uintptr_t>(s_cachedCheat + ds::kUObjOuterOff) != ws.localPC) {
-        s_cachedCheat = 0;
-        if (ws.localPC && GCls.clsZCheat) {
-            uintptr_t chunks = ue5::SafeRead<uintptr_t>(ue5::g_base + ds::kRvaGObjects);
-            int32_t numEl = ue5::SafeRead<int32_t>(ue5::g_base + ds::kRvaGObjects + ds::kGObjectsNumElemsOff);
-            int32_t numCh = ue5::SafeRead<int32_t>(ue5::g_base + ds::kRvaGObjects + ds::kGObjectsNumChunksOff);
-            for (int ci = 0; ci < numCh && !s_cachedCheat; ++ci) {
-                uintptr_t ch = ue5::SafeRead<uintptr_t>(chunks + (uintptr_t)ci * 8);
-                int cnt = std::min(65536, numEl - ci * 65536);
-                for (int i = 0; i < cnt; ++i) {
-                    uintptr_t u = ue5::SafeRead<uintptr_t>(ch + (uintptr_t)i * ds::kFUObjectItemStride + ds::kFUObjectItemObjOff);
-                    if (!u) continue;
-                    if (ue5::SafeRead<uintptr_t>(u + ds::kUObjOuterOff) == ws.localPC && ue5::GetObjClass(u) == GCls.clsZCheat) {
-                        s_cachedCheat = u; break;
-                    }
-                }
-            }
-        }
+    ws.localMeta    = s_cachedMeta;
+    ws.localCheat   = s_cachedCheat;
+    ws.localAbility = s_cachedAbility;
+    ws.localArsenal = s_cachedArsenal;
+    if (ws.localArsenal && ue5::CanRead(ws.localArsenal, ds::kArsenalMaxGrenades + 4)) {
+        ws.grenades    = ue5::SafeRead<int32_t>(ws.localArsenal + ds::kArsenalGrenades);
+        ws.maxGrenades = ue5::SafeRead<int32_t>(ws.localArsenal + ds::kArsenalMaxGrenades);
     }
-    ws.localMeta = s_cachedMeta;
-    ws.localCheat = s_cachedCheat;
     if (ws.localMeta && ue5::CanRead(ws.localMeta + ds::kMetaUpgradeStacks, 33 * 4)) {
         for (int i = 0; i < 33; ++i) {
             ws.upgradeStacks[i] = ue5::SafeRead<int32_t>(ws.localMeta + ds::kMetaUpgradeStacks + i * 4);
