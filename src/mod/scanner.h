@@ -226,7 +226,7 @@ inline void EnsureArmoryLoaded() {
         int cnt = std::min(65536, numEl - ci * 65536);
         for (int i = 0; i < cnt; ++i) {
             uintptr_t u = ue5::SafeRead<uintptr_t>(ch + (uintptr_t)i * ds::kFUObjectItemStride + ds::kFUObjectItemObjOff);
-            if (!u || !ue5::CanRead(u, 0x210)) continue;
+            if (!u || !ue5::CanRead(u, ds::kWepDefIsTool + 4)) continue;
             if (ue5::GetObjClass(u) != GCls.clsZWeaponDef) continue;
             std::string on = ue5::GetObjName(u);
             if (on.rfind("Default__", 0) == 0) continue;
@@ -626,7 +626,7 @@ inline void ReadWeaponDefInfo(uintptr_t wdef, std::wstring& outName, int& outFam
     outFam = ds_i18n::WF_SPECIAL;
     outPrice = 0;
     outName = L"Weapon";
-    if (!ue5::CanRead(wdef, 0x200)) return;
+    if (!ue5::CanRead(wdef, ds::kWepDefPrice + 4)) return;
     outName = ue5::ReadFTextW(wdef + ds::kWepDefDisplayName);
     if (outName.empty()) outName = ue5::Utf8ToWide(ue5::GetObjName(wdef));
     std::string fam = ue5::GetFName(ue5::SafeRead<int32_t>(wdef + ds::kWepDefFamily));

@@ -546,9 +546,9 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
             ShowToast(T(L"已请求生成目标（需房主/单人权限）", L"已請求生成目標（需房主/單人權限）", L"Spawn requested (Host/Solo)"));
         }
         ry += 58.f;
-        TextWrap(g, T(L"使用 CL-15448 官方 ZCheatComponent::ServerSpawn 全量合法 ID；Boss 体积较大建议每次 1~2 只。",
-                      L"使用 CL-15448 官方 ZCheatComponent::ServerSpawn 全量合法 ID；Boss 體積較大建議每次 1~2 隻。",
-                      L"Uses verified CL-15448 official ZCheatComponent::ServerSpawn IDs. Spawn 1-2 bosses at a time."),
+        TextWrap(g, T(L"使用 CL-15522 官方 ZCheatComponent::ServerSpawn 全量合法 ID；Boss 体积较大建议每次 1~2 只。",
+                      L"使用 CL-15522 官方 ZCheatComponent::ServerSpawn 全量合法 ID；Boss 體積較大建議每次 1~2 隻。",
+                      L"Uses verified CL-15522 official ZCheatComponent::ServerSpawn IDs. Spawn 1-2 bosses at a time."),
                  RectF(rix, ry, riw, 60.f), DimC(), g_fontS);
     }
 

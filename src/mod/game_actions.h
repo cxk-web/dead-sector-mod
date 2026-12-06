@@ -615,8 +615,8 @@ inline bool SummonAirCrateMT(const WorldSnap& ws, bool instantDrop) {
     if (!crate) return false;
 
     uintptr_t cAddr = (uintptr_t)crate;
-    ue5::SafeWrite<int32_t>(cAddr + 0x2B8, -1);
-    ue5::SafeWrite<int32_t>(cAddr + 0x2BC, 0);
+    ue5::SafeWrite<int32_t>(cAddr + ds::kAirCrateSiteIdx, -1);
+    ue5::SafeWrite<int32_t>(cAddr + ds::kAirCrateSiteSub, 0);
     ue5::SafeWrite<uint8_t>(cAddr + ds::kAirCratePresent, 1);
 
     int32_t seed = (int32_t)(GetTickCount() ^ 0x5A3C19U);
