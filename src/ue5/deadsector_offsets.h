@@ -2,54 +2,54 @@
 #include <cstdint>
 
 // Verified against DeadSectorDemo-Win64-Shipping.exe
-// Size: 152,947,712 bytes | Version: ++Milo+milo_main-CL-15522 (2026-12-06 20:28:55)
+// Size: 152,963,584 bytes | Version: ++Milo+milo_main-CL-15669 (2026-12-07 10:09:54)
 namespace ds {
 
-// ---- Global RVAs (CL-15522) ----
-constexpr uintptr_t kRvaGNamesBlocks      = 0x8A7A3D0; // FNamePool.Entries.Blocks[0] (FNamePool @ 0x8A7A3C0 + 0x10)
-constexpr uintptr_t kRvaGObjects          = 0x8B48820; // FUObjectArray.ObjObjects (FChunkedFixedUObjectArray)
-constexpr uintptr_t kRvaGWorld            = 0x8CD60A8; // UWorld* GWorld
+// ---- Global RVAs (CL-15669) ----
+constexpr uintptr_t kRvaGNamesBlocks      = 0x8A7E450; // FNamePool.Entries.Blocks[0] (FNamePool @ 0x8A7E440 + 0x10)
+constexpr uintptr_t kRvaGObjects          = 0x8B4C8A0; // FUObjectArray.ObjObjects (FChunkedFixedUObjectArray)
+constexpr uintptr_t kRvaGWorld            = 0x8CDA128; // UWorld* GWorld
 constexpr uintptr_t kRvaProcessEvent      = 0x129A3B0; // UObject::ProcessEvent (VTable index 72 / +0x240)
-constexpr uintptr_t kRvaCheatShippingFlag = 0x8D1CCC4; // uint8 bIsShipping checked by ZCheatComponent guard (0x5148E20)
-constexpr uintptr_t kRvaAbilityIgnoreCD   = 0x8D00660; // uint8 GIgnoreAbilitySystemCooldowns (GAS CVar)
+constexpr uintptr_t kRvaCheatShippingFlag = 0x8D20D44; // uint8 bIsShipping checked by ZCheatComponent guard (0x514AA80)
+constexpr uintptr_t kRvaAbilityIgnoreCD   = 0x8D046E0; // uint8 GIgnoreAbilitySystemCooldowns (GAS CVar)
 
-// ---- Key Native Function RVAs (CL-15522) ----
-constexpr uintptr_t kRvaZEnemyForcedDeath      = 0x51BA9E0; // void ZEnemy::ForcedDeath(void* cause)
-constexpr uintptr_t kRvaZCharTick              = 0x53C7700; // void ZCharacter::Tick(float dt)
-constexpr uintptr_t kRvaPCTickActor            = 0x3D1D8F0; // void APlayerController::TickActor(...) — runs EVEN while ESC paused!
-constexpr uintptr_t kRvaBodyApplyHit           = 0x419FAC0; // void ZEnemyBodyVoxel::ApplyHit(body, hit, params, out, bSim)
-constexpr uintptr_t kRvaZMoveGetMaxSpeed       = 0x53AA8E0; // float ZCharacterMovementComponent::GetMaxSpeed()
-constexpr uintptr_t kRvaZPSApplyDamage         = 0x54365F0; // void ZPlayerState::ApplyDamage(float dmg01, ...)
-constexpr uintptr_t kRvaZPSSetHealth01         = 0x5439B30; // void ZPlayerState::SetHealth01(float newHp01) — ALL 17 damage/heal callers!
-constexpr uintptr_t kRvaZWeaponServerFire      = 0x5AE4EF0; // void ZWeaponComponent::ServerFire_Impl(ZShot* shot)
-constexpr uintptr_t kRvaZWeaponFireOneShot     = 0x5AD1220; // void ZWeaponComponent::FireOneShot(double fireTime) — client raycast!
-constexpr uintptr_t kRvaGetWeaponAmmoDef       = 0x5A05CD0; // MothAmmoDef* GetWeaponAmmoDef(ZWeaponDef* def, int32 energyOverride)
-constexpr uintptr_t kRvaZMetaPickDraft         = 0x5806CE0; // bool ZPlayerMetaComponent::ServerPickDraft_Core(int idx, int rev)
-constexpr uintptr_t kRvaZMetaLookupUpgradeRow  = 0x422C500; // const ZFieldUpgradeRow* LookupUpgradeRow(uint8 id)
-constexpr uintptr_t kRvaZMetaApplyUpgradeRow   = 0x422A1D0; // void ApplyUpgradeRow(void* modStats, const ZFieldUpgradeRow* row)
-constexpr uintptr_t kRvaZMetaRefreshMods       = 0x57FBB60; // void ZPlayerMetaComponent::RefreshAndRep()
-constexpr uintptr_t kRvaZMetaOfferDraft        = 0x5809BB0; // void ZPlayerMetaComponent::OfferDraft(int round)
-constexpr uintptr_t kRvaZCheatSetHealth        = 0x5402A90; // ZCheatComponent::ServerSetHealth_Impl(bool bOn, int tag)
-constexpr uintptr_t kRvaZCheatSetAmmo          = 0x5402340; // ZCheatComponent::ServerSetAmmo_Impl(bool bOn, int tag)
-constexpr uintptr_t kRvaZCheatSpawn            = 0x5402E70; // ZCheatComponent::ServerSpawn_Impl(FName id, int tag)
-constexpr uintptr_t kRvaZCheatGive             = 0x54019A0; // ZCheatComponent::ServerGive_Impl(FName id, int tag)
-constexpr uintptr_t kRvaAbilityCheatCore       = 0x5064D30; // void ZClassAbilityComponent::ServerCheat_Core(u8 cmd, int arg) [1=Ult, 2=ResetCD]
-constexpr uintptr_t kRvaAbilitySetUltCharge    = 0x5088E60; // void ZClassAbilityComponent::SetUltimateCharge(float charge01)
-constexpr uintptr_t kRvaArsenalGetOrCreate     = 0x5A113C0; // ZArsenalKit* GetOrCreateArsenalKit(ZPlayerState* ps)
-constexpr uintptr_t kRvaArsenalAddGrenades     = 0x5A05390; // int32 ZArsenalKit::AddGrenades(int32 delta)
-constexpr uintptr_t kRvaSpawnParamsCtor        = 0x3FDF740; // void FActorSpawnParameters::FActorSpawnParameters()
-constexpr uintptr_t kRvaWorldSpawnActor        = 0x3A818B0; // AActor* UWorld::SpawnActor(UClass*, const FTransform*, const FActorSpawnParameters&)
-constexpr uintptr_t kRvaActorFinishSpawning    = 0x34B9930; // void AActor::FinishSpawning(const FTransform&, bool bIsDef, FComponentInstanceDataCache*, u8 mode)
-constexpr uintptr_t kRvaAirCrateStaticClass    = 0x4DDF6E0; // UClass* ZAirCrate::StaticClass()
-constexpr uintptr_t kRvaAirCrateInitLoot       = 0x589D3C0; // void ZAirCrate::InitLoot(u8 mode, int32 seed)
-constexpr uintptr_t kRvaAirCrateConfigureFall  = 0x58B6F40; // void ZAirCrate::ConfigureFall(FName evId, i32 round, i32 tier, Vec3* from, Vec3* site, d fallAt, d fallS, FName snd, d lifeS)
-constexpr uintptr_t kRvaSupplyDropStaticClass  = 0x50BD060; // UClass* ZSupplyDrop::StaticClass()
-constexpr uintptr_t kRvaSupplyDropInit         = 0x50ED7A0; // void ZSupplyDrop::Init(u8 kind 0..6)
-constexpr uintptr_t kRvaRunEventsGetConfig     = 0x420CA80; // const void* GetRunEventsConfig()
-constexpr uintptr_t kRvaActorSetEnableCol      = 0x34CA2D0; // void AActor::SetActorEnableCollision(bool bEnable)
-constexpr uintptr_t kRvaProjectWorldToScreen   = 0x393D420; // bool UGameplayStatics::ProjectWorldToScreen(PC*, FVector*, FVector2D*, bool)
+// ---- Key Native Function RVAs (CL-15669) ----
+constexpr uintptr_t kRvaZEnemyForcedDeath      = 0x51BC640; // void ZEnemy::ForcedDeath(void* cause)
+constexpr uintptr_t kRvaZCharTick              = 0x53C9780; // void ZCharacter::Tick(float dt)
+constexpr uintptr_t kRvaPCTickActor            = 0x3D1E3B0; // void APlayerController::TickActor(...) — runs EVEN while ESC paused!
+constexpr uintptr_t kRvaBodyApplyHit           = 0x41A1030; // void ZEnemyBodyVoxel::ApplyHit(body, hit, params, out, bSim)
+constexpr uintptr_t kRvaZMoveGetMaxSpeed       = 0x53AC960; // float ZCharacterMovementComponent::GetMaxSpeed()
+constexpr uintptr_t kRvaZPSApplyDamage         = 0x5439070; // void ZPlayerState::ApplyDamage(float dmg01, ...)
+constexpr uintptr_t kRvaZPSSetHealth01         = 0x543C5B0; // void ZPlayerState::SetHealth01(float newHp01) — ALL 17 damage/heal callers!
+constexpr uintptr_t kRvaZWeaponServerFire      = 0x5AE7BD0; // void ZWeaponComponent::ServerFire_Impl(ZShot* shot)
+constexpr uintptr_t kRvaZWeaponFireOneShot     = 0x5AD3F00; // void ZWeaponComponent::FireOneShot(double fireTime) — client raycast!
+constexpr uintptr_t kRvaGetWeaponAmmoDef       = 0x5A089B0; // MothAmmoDef* GetWeaponAmmoDef(ZWeaponDef* def, int32 energyOverride)
+constexpr uintptr_t kRvaZMetaPickDraft         = 0x58099E0; // bool ZPlayerMetaComponent::ServerPickDraft_Core(int idx, int rev)
+constexpr uintptr_t kRvaZMetaLookupUpgradeRow  = 0x422DA70; // const ZFieldUpgradeRow* LookupUpgradeRow(uint8 id)
+constexpr uintptr_t kRvaZMetaApplyUpgradeRow   = 0x422B740; // void ApplyUpgradeRow(void* modStats, const ZFieldUpgradeRow* row)
+constexpr uintptr_t kRvaZMetaRefreshMods       = 0x57FE860; // void ZPlayerMetaComponent::RefreshAndRep()
+constexpr uintptr_t kRvaZMetaOfferDraft        = 0x580C8B0; // void ZPlayerMetaComponent::OfferDraft(int round)
+constexpr uintptr_t kRvaZCheatSetHealth        = 0x5404EB0; // ZCheatComponent::ServerSetHealth_Impl(bool bOn, int tag)
+constexpr uintptr_t kRvaZCheatSetAmmo          = 0x5404720; // ZCheatComponent::ServerSetAmmo_Impl(bool bOn, int tag)
+constexpr uintptr_t kRvaZCheatSpawn            = 0x5405760; // ZCheatComponent::ServerSpawn_Impl(FName id, int tag)
+constexpr uintptr_t kRvaZCheatGive             = 0x5403D80; // ZCheatComponent::ServerGive_Impl(FName id, int tag)
+constexpr uintptr_t kRvaAbilityCheatCore       = 0x5066940; // void ZClassAbilityComponent::ServerCheat_Core(u8 cmd, int arg) [1=Ult, 2=ResetCD]
+constexpr uintptr_t kRvaAbilitySetUltCharge    = 0x508AA70; // void ZClassAbilityComponent::SetUltimateCharge(float charge01)
+constexpr uintptr_t kRvaArsenalGetOrCreate     = 0x5A140A0; // ZArsenalKit* GetOrCreateArsenalKit(ZPlayerState* ps)
+constexpr uintptr_t kRvaArsenalAddGrenades     = 0x5A08070; // int32 ZArsenalKit::AddGrenades(int32 delta)
+constexpr uintptr_t kRvaSpawnParamsCtor        = 0x3FE0260; // void FActorSpawnParameters::FActorSpawnParameters()
+constexpr uintptr_t kRvaWorldSpawnActor        = 0x3A82370; // AActor* UWorld::SpawnActor(UClass*, const FTransform*, const FActorSpawnParameters&)
+constexpr uintptr_t kRvaActorFinishSpawning    = 0x34BA3F0; // void AActor::FinishSpawning(const FTransform&, bool bIsDef, FComponentInstanceDataCache*, u8 mode)
+constexpr uintptr_t kRvaAirCrateStaticClass    = 0x4DE12F0; // UClass* ZAirCrate::StaticClass()
+constexpr uintptr_t kRvaAirCrateInitLoot       = 0x58A00A0; // void ZAirCrate::InitLoot(u8 mode, int32 seed)
+constexpr uintptr_t kRvaAirCrateConfigureFall  = 0x58B9C20; // void ZAirCrate::ConfigureFall(FName evId, i32 round, i32 tier, Vec3* from, Vec3* site, d fallAt, d fallS, FName snd, d lifeS)
+constexpr uintptr_t kRvaSupplyDropStaticClass  = 0x50BECC0; // UClass* ZSupplyDrop::StaticClass()
+constexpr uintptr_t kRvaSupplyDropInit         = 0x50EF400; // void ZSupplyDrop::Init(u8 kind 0..6)
+constexpr uintptr_t kRvaRunEventsGetConfig     = 0x420DFF0; // const void* GetRunEventsConfig()
+constexpr uintptr_t kRvaActorSetEnableCol      = 0x34CAD90; // void AActor::SetActorEnableCollision(bool bEnable)
+constexpr uintptr_t kRvaProjectWorldToScreen   = 0x393DEE0; // bool UGameplayStatics::ProjectWorldToScreen(PC*, FVector*, FVector2D*, bool)
 
-// ---- Key Native VTable Byte Offsets (CL-15522) ----
+// ---- Key Native VTable Byte Offsets (CL-15669, unchanged vs CL-15522) ----
 constexpr uint32_t kVOffActorGetBounds         = 0x0358; // void AActor::GetActorBounds(bool bOnlyCol, FVector& Orig, FVector& Ext, bool bChild)
 constexpr uint32_t kVOffMoveSetMode            = 0x0650; // void UCharacterMovementComponent::SetMovementMode(uint8 mode, uint8 custom)
 constexpr uint32_t kVOffGSGetWorldTime         = 0x0768; // double AGameStateBase::GetServerWorldTimeSeconds()

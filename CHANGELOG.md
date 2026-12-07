@@ -4,6 +4,12 @@
 
 ---
 
+## [v1.5.2] - 2026-12-07 — 适配 Steam 更新 `CL-15669`
+- **全量 RVA 与内联挂钩重定位**：针对 `DEAD SECTOR Demo` Steam 更新 `++Milo+milo_main-CL-15669`（`152,963,584 B`，较 `CL-15522` 增加 `+15,872 B`），静态核验并重定位全部 6 项全局 RVA（`GNamesBlocks 0x8A7E450`、`GObjects 0x8B4C8A0`、`GWorld 0x8CDA128`、`ProcessEvent 0x129A3B0`、`CheatShippingFlag 0x8D20D44`、`GIgnoreAbilitySystemCooldowns 0x8D046E0`）及全部 34 项原生函数 RVA。
+- **挂钩入口与结构体零变更核验**：
+  - 全部 7 组内联挂钩（`ZCharTick`、`PCTickActor`、`FireOneShot`、`PSApplyDamage`、`PSSetHealth01`、`MoveGetMaxSpeed`、`BodyApplyHit`）入口前导字节与 `stealLen` 逐字节校验通过，无 RIP-relative 冲突；
+  - 通过 UE5 `FClassParams`/`FPropertyParams` 反射表与反汇编逐项比对全部 38 个核心类（含 `AActor`、`ZCharacter`、`ZPlayerState`、`ZGameState`、`ZEnemy (0x8DB0)`、8 类 Boss、`ZWeaponDef`、`ZAirCrate`、`ZArsenalKit`、`ZClassAbilityComponent` 等）与 4 项 VTable 字节偏移（`0x358 / 0x650 / 0x768 / 0x778`），确认本版无结构体布局变动。
+
 ## [v1.5.1] - 2026-12-06 — 适配 Steam 更新 `CL-15522`
 - **全量 RVA 与内联挂钩重定位**：针对 `DEAD SECTOR Demo` Steam 更新 `++Milo+milo_main-CL-15522`（`152,947,712 B`），重定位 `GNames`（`0x8A7A3D0`）、`GObjects`（`0x8B48820`）、`GWorld`（`0x8CD60A8`）、`ProcessEvent`（`0x129A3B0`）、`CheatShippingFlag`（`0x8D1CCC4`）、`GIgnoreAbilitySystemCooldowns`（`0x8D00660`）及全部 34 项原生函数 RVA，7 组内联挂钩入口字节与 `stealLen` 校验全部通过。
 - **结构体偏移全量适配**：
