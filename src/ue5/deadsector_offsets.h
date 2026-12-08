@@ -106,7 +106,7 @@ constexpr uint32_t kPCMyHUD                = 0x0378;
 constexpr uint32_t kPCCameraManager        = 0x0380;
 constexpr uint32_t kPCControlRot           = 0x0340; // AController::ControlRotation (CL-15522)
 constexpr uint32_t kPCIsLocal              = 0x06E4; // APlayerController::IsLocalController (CL-15522)
-constexpr uint32_t kCamCachePOV            = 0x1570; // FMinimalViewInfo: Loc(0x00, 3d), Rot(0x18, 3d), FOV(0x30, float)
+constexpr uint32_t kCamCachePOV            = 0x1580; // FMinimalViewInfo: Loc(0x00, 3d), Rot(0x18, 3d), FOV(0x30, float) (+0x10 from AActor growth)
 
 constexpr uint32_t kCharMesh               = 0x0348;
 constexpr uint32_t kCharMovement           = 0x0350;

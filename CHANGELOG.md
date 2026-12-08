@@ -4,6 +4,10 @@
 
 ---
 
+## [v1.5.3] - 2026-12-08 — 修复 ESP / 自瞄相机缓存偏移 (`CL-15669` / `kCamCachePOV 0x1580`)
+- **修复全部 ESP 绘制异常**：实机排查定位 `APlayerCameraManager` 随 `AActor` 派生链增长 `+0x10`，导致 `CameraCachePrivate.POV` 由 `0x1570` 后移至 **`0x1580`**（旧偏移读出移位坐标与 `FOV = NaN`，导致敌人/枪械/道具 ESP 与自瞄屏幕投影整体异常）。
+- **全量实机核验**：已针对运行中的 `CL-15669` 实机进程逐项核验 `UWorld`、`AGameState`、`APlayerController`、`APlayerCameraManager`、`ZCharacter`、`ZPlayerState`、`ZEnemy` 及枪械/道具 Actor 偏移，修正 `kCamCachePOV = 0x1580` 后实机热重载通过。
+
 ## [v1.5.2] - 2026-12-07 — 适配 Steam 更新 `CL-15669`
 - **全量 RVA 与内联挂钩重定位**：针对 `DEAD SECTOR Demo` Steam 更新 `++Milo+milo_main-CL-15669`（`152,963,584 B`，较 `CL-15522` 增加 `+15,872 B`），静态核验并重定位全部 6 项全局 RVA（`GNamesBlocks 0x8A7E450`、`GObjects 0x8B4C8A0`、`GWorld 0x8CDA128`、`ProcessEvent 0x129A3B0`、`CheatShippingFlag 0x8D20D44`、`GIgnoreAbilitySystemCooldowns 0x8D046E0`）及全部 34 项原生函数 RVA。
 - **挂钩入口与结构体零变更核验**：
