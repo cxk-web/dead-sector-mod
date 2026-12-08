@@ -999,7 +999,7 @@ inline void __fastcall HookBodyApplyHit(void* bodyState, void* hitDesc, void* pa
 
 inline bool InstallBodyApplyHitHook() {
     if (!ue5::g_base) return false;
-    static const uint8_t kPro[9] = { 0x40, 0x55, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x57 };
+    static const uint8_t kPro[9] = { 0x40, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x41, 0x57 };
     return ue5::InstallInlineHook(g_bodyApplyHitHook, ue5::g_base + ds::kRvaBodyApplyHit, (void*)&HookBodyApplyHit, 9, kPro, sizeof(kPro));
 }
 
@@ -1113,8 +1113,8 @@ inline void __fastcall HookZCharTick(void* self, float dt) {
 
 inline bool InstallGameTickHook() {
     if (!ue5::g_base) return false;
-    static const uint8_t kPro[5] = { 0x48, 0x8B, 0xC4, 0x55, 0x53 };
-    return ue5::InstallInlineHook(g_charTickHook, ue5::g_base + ds::kRvaZCharTick, (void*)&HookZCharTick, 9, kPro, sizeof(kPro));
+    static const uint8_t kPro[6] = { 0x48, 0x8B, 0xC4, 0x55, 0x53, 0x57 };
+    return ue5::InstallInlineHook(g_charTickHook, ue5::g_base + ds::kRvaZCharTick, (void*)&HookZCharTick, 10, kPro, sizeof(kPro));
 }
 
 } // namespace ds_mod

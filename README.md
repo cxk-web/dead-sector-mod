@@ -1,6 +1,6 @@
 # DeadSectorMod (UE5)
 
-专为 **DEAD SECTOR Demo**（Unreal Engine 5, `DeadSectorDemo-Win64-Shipping.exe`, `CL-15669`）开发的轻量级原生 C++17 模组与叠加层工具，提供独立三套 ESP、物理弹道提前量预判自瞄/子弹追踪、战地升级、全枪械库、技能无冷却、手雷无限与空投补给召唤等功能。
+专为 **DEAD SECTOR Demo**（Unreal Engine 5, `DeadSectorDemo-Win64-Shipping.exe`, `CL-16014`）开发的轻量级原生 C++17 模组与叠加层工具，提供独立三套 ESP、物理弹道提前量预判自瞄/子弹追踪、战地升级、全枪械库、技能无冷却、手雷无限与空投补给召唤等功能。
 
 > 最新成品单文件启动器可在右侧 **Releases** 下载（内置自释放与热重载机制，无需重启游戏即可覆盖更新）。
 
@@ -25,7 +25,7 @@
 ### 3. 武器装备 & 战地升级
 - **武器调校**：无限弹夹、无限备弹、无限手雷、无后坐力、无扩散、伤害倍率、射速倍率、换弹倍率、元素触发概率覆写、一键补弹快捷键。
 - **战地升级（33 项）**：分类筛选 + 两步防误触预览，通过原生 `ZPlayerMetaComponent::ServerPickDraft_Core` 真实生效；借助非暂停 `APlayerController::TickActor` 挂钩，即使按 `ESC` 暂停时也能 0 延迟执行并刷新 UI。
-- **全枪械库（44 把 `ZWeaponDef`）**：按 9 类筛选预览并直接发放装备。
+- **全枪械库（45 把 `ZWeaponDef`）**：按 9 类筛选预览并直接发放装备。
 
 ### 4. 敌人管理、玩家生存与空投召唤
 - **敌人控制**：真实血量倍率（挂钩 `ZEnemyBodyVoxel::ApplyHit` 同步缩放总血量、11 部位血量与体素断肢雕刻）、一击必杀、移速倍率、可逆定身、直接扫描 `PersistentLevel->Actors` 的每 3 秒自动清场、11 项官方 Boss/精英召唤。
@@ -46,7 +46,7 @@
 ```text
 ├── src/
 │   ├── ue5/
-│   │   ├── deadsector_offsets.h   # CL-15669 实测 RVA / 字段偏移 / VTable 偏移
+│   │   ├── deadsector_offsets.h   # CL-16014 实测 RVA / 字段偏移 / VTable 偏移
 │   │   └── ue5_core.h             # SEH 安全读写、GObjects/FName 反射、W2S 投影与内联挂钩
 │   ├── mod/
 │   │   ├── config.h               # 配置结构与 INI 持久化

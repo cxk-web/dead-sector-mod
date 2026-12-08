@@ -4,6 +4,15 @@
 
 ---
 
+## [v1.5.4] - 2026-12-09 — 适配 Steam 大更新 (`CL-16014` / Build `16026`)
+- **全量 RVA 与内联挂钩入口重定位**：针对 `DEAD SECTOR Demo` Steam 大更新 `++Milo+milo_main-CL-16014`（Build `16026`，`154,515,456 B`，较 `CL-15669` 增长 `+1,551,872 B`），重定位全部 6 项全局 RVA（`GNamesBlocks 0x8BE98D0`、`GObjects 0x8CB7D20`、`GWorld 0x8E455E8`、`ProcessEvent 0x12A1740`、`CheatShippingFlag 0x8E8CA84`、`GIgnoreAbilitySystemCooldowns 0x8E6FC20`）及全部 34 项原生函数 RVA。
+- **适配 3 组挂钩前导指令变更**：同步更新 `ZCharacter::Tick`（新增 `push rdi`，`stealLen 9 → 10`）、`ZWeaponComponent::FireOneShot`（寄存器保存变更，`stealLen 7 → 8`）与 `ZEnemyBodyVoxel::ApplyHit`（`push rbx → push rsi`）的入口前导字节校验。
+- **结构体偏移全量适配（7 类尺寸变动）**：
+  - **`ZEnemy`（`0x8DB0 → 0x9280`, `+0x4D0`）**：更新 `DeathMode (0x4D0)`、`Capsule (0x580)`、`PoseMesh (0x588)`、`CrowdMove (0x590)`、`HitBox (0x5A8)`、`CurHP/MaxHP (0x11B8/0x11BC)`、`CurHPMirror/MaxHPMirror (0x1A38/0x1A3C)`、`PartsTransBase/PartsBase (0x2360/0x2380)`、`LifeState (0x7A40)`、`MoveSpeed (0x7EC8)` 与 `HitCacheBase (0x8660)`；
+  - **`ZWeaponDef`（`0x0298 → 0x02A0`, `+0x08`）**：适配新增 `ProfileId (+0x74)` 与 `DeadTimeCycleScale (+0x84)` 导致的 `Damage (0x78)`、`Rpm (0x80)`、`ElementChance (0xBC)`、`Projectile (0xC4/0xC8)`、`Spread/Ads/Recoil (0x1B8/0x1BC/0x1C0)`、`Mag/Reserve/Reload (0x1E8/0x1EC/0x1F0)`、`Price (0x1FC)` 与 `bTool (0x218)` 后移（兼容全部 45 把武器）；
+  - **`ZPlayerMetaComponent`（`0x0760 → 0x0770`, `+0x10`）**：更新 `ModStats (0x478)`、`UpgradeStacks (0x5B0)`、`PickedHistory (0x650)`；
+  - **`ZCharacter`（`0x0FE0 → 0x1020`, `+0x40`）**与 **`ZGameState`**：更新 `ShoulderCam (0x0F68)` 与 `bFieldPower (0x0595)`。
+
 ## [v1.5.3] - 2026-12-08 — 修复 ESP / 自瞄相机缓存偏移 (`CL-15669` / `kCamCachePOV 0x1580`)
 - **修复全部 ESP 绘制异常**：实机排查定位 `APlayerCameraManager` 随 `AActor` 派生链增长 `+0x10`，导致 `CameraCachePrivate.POV` 由 `0x1570` 后移至 **`0x1580`**（旧偏移读出移位坐标与 `FOV = NaN`，导致敌人/枪械/道具 ESP 与自瞄屏幕投影整体异常）。
 - **全量实机核验**：已针对运行中的 `CL-15669` 实机进程逐项核验 `UWorld`、`AGameState`、`APlayerController`、`APlayerCameraManager`、`ZCharacter`、`ZPlayerState`、`ZEnemy` 及枪械/道具 Actor 偏移，修正 `kCamCachePOV = 0x1580` 后实机热重载通过。
