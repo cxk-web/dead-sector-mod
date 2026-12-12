@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Pack stub.exe + DeadSectorMod.dll into single-file dist/DeadSectorMod.exe."""
-import os, struct
+"""Pack stub.exe + DeadSectorMod.dll into single-file dist/DeadSectorMod.exe and auto-sync ModHub."""
+import os, struct, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 stub_path = os.path.join(ROOT, "build", "stub.exe")
@@ -14,3 +14,12 @@ dll  = open(dll_path, "rb").read()
 out  = stub + b"DEADSECTORMOD_PAYLOAD_v1" + struct.pack("<Q", len(dll)) + dll
 open(out_path, "wb").write(out)
 print(f"[pack] DeadSectorMod.dll={len(dll):,} B + stub={len(stub):,} B -> {out_path} ({len(out):,} B)")
+
+# Auto-sync unified ModHub bundle when available
+if os.environ.get("MODHUB_SKIP_SYNC") != "1":
+    hub_build = os.path.normpath(os.path.join(ROOT, "..", "整合", "tools", "build.py"))
+    if os.path.isfile(hub_build):
+        print("[pack] Syncing ModHub bundle...")
+        r = subprocess.run([sys.executable, hub_build, "--use-existing-dlls", "--auto-snapshot"], check=False)
+        if r.returncode != 0:
+            print(f"[pack][warn] ModHub sync returned rc={r.returncode}", file=sys.stderr)

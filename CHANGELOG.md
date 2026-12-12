@@ -4,6 +4,17 @@
 
 ---
 
+## [v1.5.5] - 2026-12-12 — 适配 Steam 更新 (`CL-16282` / BuildID `27313529`)
+- **全量 RVA 与内联挂钩入口重定位**：针对 `DEAD SECTOR Demo` Steam 更新 `++Milo+milo_main-CL-16282`（BuildID `27313529`，`155,212,288 B`），实机反射 + 反汇编重定位全部 6 项全局 RVA（`GNamesBlocks 0x8C8C2D0`、`GObjects 0x8D5A720`、`GWorld 0x8EE8208`、`ProcessEvent 0x12A4D60`、`CheatShippingFlag 0x8F2FBC4`、`GIgnoreAbilitySystemCooldowns 0x8F12870`）及全部 34 项原生函数 RVA。
+- **挂钩序言与补给召唤适配**：
+  - 同步更新 `APlayerController::TickActor`（`0x3D37D10`）入口前导字节校验（`40 57 48 81 EC F0 00 00 00`，9 字节无 RIP 相对指令），其余 6 组内联挂钩前导字节逐字节校验通过；
+  - 适配 `ZSupplyDrop::Init` 内联变更：先写入 `KindNet (+0x2D8)` 再调用 `ZSupplyDrop::ApplyKind (0x5119E30)`，与游戏原生召唤链路保持 100% 一致。
+- **结构体偏移全量适配（基于活体反射逐类审计）**：
+  - **`ZShopProp` 派生链整体后移 `+0x28`**：更新 `ZWallBuy::Def (0x0310)`、`ZGunDrop::Def / bTaken (0x0308 / 0x0320)`、`ZSupplyCrate::Opens (0x030C)`、`ZLootCache::bWallCache / bLooted (0x0308 / 0x0310)`、`ZAirCrate::bPresent (0x03F8)`；
+  - **`ZEnemy`（`0x9280 → 0x9290`, `+0x10`）**：更新 `LifeState (0x7A50)`、`MoveSpeed (0x7ED8)`、`HitCacheBase (0x8670)`（`CurHP/MaxHP` 与 `PartsTransBase` 经构造函数反汇编核实保持不变）；
+  - **4 类 Boss 后移 `+0x08`**：更新 `ZAmalgam`（`0x360/0x388/0x3E4/0x420`）、`ZCentipede`（`0x350/0x450/0x3FA`）、`ZRudolpha`（`0x360/0x388/0x3A1/0x3A3`）与 `ZMesterStoor`（`0x488/0x4A8`）；
+  - **`ZGameState`**：更新 `bFieldPower (0x05A5)`（受新增 `BossElements` 字段后移 `+0x10`）。
+
 ## [v1.5.4] - 2026-12-09 — 适配 Steam 大更新 (`CL-16014` / Build `16026`)
 - **全量 RVA 与内联挂钩入口重定位**：针对 `DEAD SECTOR Demo` Steam 大更新 `++Milo+milo_main-CL-16014`（Build `16026`，`154,515,456 B`，较 `CL-15669` 增长 `+1,551,872 B`），重定位全部 6 项全局 RVA（`GNamesBlocks 0x8BE98D0`、`GObjects 0x8CB7D20`、`GWorld 0x8E455E8`、`ProcessEvent 0x12A1740`、`CheatShippingFlag 0x8E8CA84`、`GIgnoreAbilitySystemCooldowns 0x8E6FC20`）及全部 34 项原生函数 RVA。
 - **适配 3 组挂钩前导指令变更**：同步更新 `ZCharacter::Tick`（新增 `push rdi`，`stealLen 9 → 10`）、`ZWeaponComponent::FireOneShot`（寄存器保存变更，`stealLen 7 → 8`）与 `ZEnemyBodyVoxel::ApplyHit`（`push rbx → push rsi`）的入口前导字节校验。

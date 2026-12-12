@@ -686,8 +686,9 @@ inline bool SummonSupplyDropMT(const WorldSnap& ws, uint8_t kind) {
     if (!drop) return false;
 
     if (kind > 6) kind = 0;
-    using DropInitFn = void(__fastcall*)(void*, uint8_t);
-    ((DropInitFn)(ue5::g_base + ds::kRvaSupplyDropInit))(drop, kind);
+    ue5::SafeWrite<uint8_t>((uintptr_t)drop + ds::kSupplyDropKindNet, kind);
+    using DropApplyKindFn = void(__fastcall*)(void*);
+    ((DropApplyKindFn)(ue5::g_base + ds::kRvaSupplyDropInit))(drop);
     return true;
 }
 
@@ -1042,7 +1043,7 @@ inline void __fastcall HookPCTickActor(void* self, float dt, int32_t tickType, v
 
 inline bool InstallPCTickHook() {
     if (!ue5::g_base) return false;
-    static const uint8_t kPro[9] = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9 };
+    static const uint8_t kPro[9] = { 0x40, 0x57, 0x48, 0x81, 0xEC, 0xF0, 0x00, 0x00, 0x00 };
     return ue5::InstallInlineHook(g_pcTickHook, ue5::g_base + ds::kRvaPCTickActor, (void*)&HookPCTickActor, 9, kPro, sizeof(kPro));
 }
 
