@@ -282,6 +282,11 @@ static void DrawMenu(Graphics& g, int w, int h) {
     }
 }
 
+// Offscreen pixel cache for zero-lag menu dragging (avoids full GDI+ redraw every drag frame)
+static std::vector<uint32_t> g_dragCache;
+static int  g_dragCacheW = 0, g_dragCacheH = 0;
+static bool g_dragCacheValid = false;
+
 static void RenderFrame() {
     if (!g_ov || !g_game) return;
     RECT cr{}; GetClientRect(g_game, &cr);
@@ -289,14 +294,19 @@ static void RenderFrame() {
     int w = cr.right - cr.left, h = cr.bottom - cr.top;
     if (w <= 0 || h <= 0) return;
 
-    SetWindowPos(g_ov, HWND_TOPMOST, tl.x, tl.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    static int s_ovX = -99999, s_ovY = -99999, s_ovW = 0, s_ovH = 0;
+    static ULONGLONG s_lastZTick = 0;
+    ULONGLONG zNow = GetTickCount64();
+    if (tl.x != s_ovX || tl.y != s_ovY || w != s_ovW || h != s_ovH || zNow - s_lastZTick >= 2000) {
+        SetWindowPos(g_ov, HWND_TOPMOST, tl.x, tl.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        s_ovX = tl.x; s_ovY = tl.y; s_ovW = w; s_ovH = h; s_lastZTick = zNow;
+    }
     if (!EnsureSurface(w, h)) return;
+    if (g_bits) memset(g_bits, 0, (size_t)w * (size_t)h * 4);
 
     Graphics g(g_mdc);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-    g.SetCompositingMode(CompositingModeSourceCopy);
-    g.Clear(Color(0, 0, 0, 0));
     g.SetCompositingMode(CompositingModeSourceOver);
 
     // Read LIVE camera directly right before projecting ESP (eliminates player-movement ESP drift!)
@@ -318,8 +328,23 @@ static void RenderFrame() {
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     DrawCombatVisuals(g, w, h);
 
+    float mw = std::min(1040.f, (float)w - 60.f);
+    float mh = std::min(900.f,  (float)h - 60.f);
+    int cacheW = (int)mw + 16;
+    int cacheH = (int)mh + 16;
+    bool useDragBlit = (g_menuOpen && g_menuDragging && g_mdown && g_dragCacheValid &&
+                        g_dragCacheW == cacheW && g_dragCacheH == cacheH);
+    if (!g_menuOpen || !g_menuDragging || !g_mdown) {
+        g_dragCacheValid = false;
+    }
+
     if (g_menuOpen) {
-        DrawMenu(g, w, h);
+        if (useDragBlit) {
+            g_menuX = std::max(8.f, std::min((float)w - mw - 8.f, (float)g_mx - g_menuDragOffX));
+            g_menuY = std::max(8.f, std::min((float)h - mh - 8.f, (float)g_my - g_menuDragOffY));
+        } else {
+            DrawMenu(g, w, h);
+        }
     }
 
     // 64-bit vectorized DIB alpha normalization for UpdateLayeredWindow(ULW_ALPHA)
@@ -336,6 +361,36 @@ static void RenderFrame() {
         if (totalPx & 1) {
             auto* p32 = (uint32_t*)g_bits;
             if (p32[totalPx - 1] & 0x00FFFFFFu) p32[totalPx - 1] |= 0xFF000000u;
+        }
+
+        // Capture menu pixels on drag start, or fast-blit cached menu while dragging
+        if (g_menuOpen && g_menuDragging && g_mdown) {
+            int bx = (int)g_menuX - 8;
+            int by = (int)g_menuY - 8;
+            int x0 = std::max(0, bx), y0 = std::max(0, by);
+            int x1 = std::min(w, bx + cacheW), y1 = std::min(h, by + cacheH);
+            auto* fb = reinterpret_cast<uint32_t*>(g_bits);
+            if (!useDragBlit) {
+                g_dragCache.assign((size_t)cacheW * (size_t)cacheH, 0u);
+                g_dragCacheW = cacheW;
+                g_dragCacheH = cacheH;
+                for (int yy = y0; yy < y1; ++yy) {
+                    memcpy(g_dragCache.data() + (size_t)(yy - by) * (size_t)cacheW + (size_t)(x0 - bx),
+                           fb + (size_t)yy * (size_t)w + (size_t)x0,
+                           (size_t)(x1 - x0) * sizeof(uint32_t));
+                }
+                g_dragCacheValid = true;
+            } else if (x1 > x0 && y1 > y0) {
+                for (int yy = y0; yy < y1; ++yy) {
+                    const uint32_t* srcRow = g_dragCache.data() + (size_t)(yy - by) * (size_t)cacheW + (size_t)(x0 - bx);
+                    uint32_t* dstRow = fb + (size_t)yy * (size_t)w + (size_t)x0;
+                    int cnt = x1 - x0;
+                    for (int xx = 0; xx < cnt; ++xx) {
+                        uint32_t px = srcRow[xx];
+                        if (px) dstRow[xx] = px;
+                    }
+                }
+            }
         }
     }
 
@@ -490,8 +545,13 @@ static DWORD WINAPI WorkerThread(LPVOID) {
         if (checkGlobalKey(C.bookmarkKey))  QueueJob(JOB_TP_BOOKMARK, g_activeBookmark);
 
         bool forceRender = false;
+        static int s_lastDragMx = -99999, s_lastDragMy = -99999;
         if (g_menuOpen) {
-            if ((g_colorDragMode != 0 || g_menuDragging) && g_mdown) forceRender = true;
+            if (g_colorDragMode != 0 && g_mdown) forceRender = true;
+            if (g_menuDragging && g_mdown && (g_mx != s_lastDragMx || g_my != s_lastDragMy)) {
+                s_lastDragMx = g_mx; s_lastDragMy = g_my;
+                forceRender = true;
+            }
             // Keybind capture
             bool waitingBind = g_bindAimKey || g_bindBtKey || g_bindRefillKey || g_bindTpKey ||
                                g_bindBlinkKey || g_bindVacuumKey || g_bindTimeScaleKey || g_bindBookmarkKey;
@@ -576,9 +636,9 @@ static DWORD WINAPI WorkerThread(LPVOID) {
             }
         }
 
-        // Render throttle: 60fps (16ms) when menu or aimbot active; ~45fps (22ms) for pure ESP
-        ULONGLONG frameInterval = (g_menuOpen || C.aimEnabled || C.btEnabled) ? 16 : 22;
-        if (forceRender || (now - lastRender >= frameInterval)) {
+        // Render throttle: 60fps (16ms) when menu or aimbot active; ~120fps (8ms) during drag/click; ~45fps (22ms) for pure ESP
+        ULONGLONG frameInterval = forceRender ? 8 : ((g_menuOpen || C.aimEnabled || C.btEnabled) ? 16 : 22);
+        if (now - lastRender >= frameInterval) {
             lastRender = now;
             RenderFrame();
         }
