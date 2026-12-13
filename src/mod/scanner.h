@@ -24,12 +24,14 @@ struct ClassCache {
     uintptr_t clsZLootCache = 0;
     uintptr_t clsZGenerator = 0;
     uintptr_t clsZAirCrate = 0;
+    uintptr_t clsZSupplyDrop = 0;
     uintptr_t clsZWeaponDef = 0;
     uintptr_t clsZUpgradesAsset = 0;
     uintptr_t clsZPlayerMeta = 0;
     uintptr_t clsZCheat = 0;
     uintptr_t clsZClassAbility = 0;
     uintptr_t clsZArsenalKit = 0;
+    uintptr_t clsZGunsmithComp = 0;
     uintptr_t clsZSectorDoor = 0;
     uintptr_t clsZAmalgam = 0;
     uintptr_t clsZCentipede = 0;
@@ -59,12 +61,14 @@ inline void ResolveClassesOnce() {
     GCls.clsZLootCache        = ue5::FindObjectByName("ZLootCache", "Class");
     GCls.clsZGenerator        = ue5::FindObjectByName("ZGenerator", "Class");
     GCls.clsZAirCrate         = ue5::FindObjectByName("ZAirCrate", "Class");
+    GCls.clsZSupplyDrop       = ue5::FindObjectByName("ZSupplyDrop", "Class");
     GCls.clsZWeaponDef        = ue5::FindObjectByName("ZWeaponDef", "Class");
     GCls.clsZUpgradesAsset    = ue5::FindObjectByName("ZUpgradesAsset", "Class");
     GCls.clsZPlayerMeta       = ue5::FindObjectByName("ZPlayerMetaComponent", "Class");
     GCls.clsZCheat            = ue5::FindObjectByName("ZCheatComponent", "Class");
     GCls.clsZClassAbility     = ue5::FindObjectByName("ZClassAbilityComponent", "Class");
     GCls.clsZArsenalKit       = ue5::FindObjectByName("ZArsenalKit", "Class");
+    GCls.clsZGunsmithComp     = ue5::FindObjectByName("ZGunsmithComponent", "Class");
     GCls.clsZSectorDoor       = ue5::FindObjectByName("ZSectorDoor", "Class");
     GCls.clsZAmalgam          = ue5::FindObjectByName("ZAmalgam", "Class");
     GCls.clsZCentipede        = ue5::FindObjectByName("ZCentipede", "Class");
@@ -98,6 +102,17 @@ struct CachedBounds {
 inline std::mutex g_boundsMtx;
 inline std::unordered_map<uintptr_t, CachedBounds> g_bossBoundsCache;
 
+// Per-enemy live visibility cache (populated on Game Thread via native AController::LineOfSightTo!)
+inline std::mutex g_visMtx;
+inline std::unordered_map<uintptr_t, bool> g_visCache;
+
+inline bool QueryActorVisible(uintptr_t actor) {
+    if (!C.espVisCheck && !(C.aimEnabled && C.aimVisOnly) && !(C.btEnabled && C.btVisOnly)) return true;
+    std::lock_guard<std::mutex> lk(g_visMtx);
+    auto it = g_visCache.find(actor);
+    return (it != g_visCache.end()) ? it->second : true;
+}
+
 // ---- Snapshot Data Structures (3 independent ESPs + Armory/Upgrades/World) ----
 struct EnemySnap {
     uintptr_t actor = 0;
@@ -106,6 +121,8 @@ struct EnemySnap {
     ue5::Vec3 headPos{};      // Exact Part[1] world pos (tracks standing AND short-leg crawlers!)
     ue5::Vec3 chestPos{};     // Exact Part[10] world pos
     ue5::Vec3 pelvisPos{};    // Exact Part[0] world pos
+    ue5::Vec3 parts[11]{};    // Live 11 EZBodyPart world positions (populated when espSkeleton is enabled)
+    bool      partsValid[11]{};
     ue5::Vec3 boxCenter{};    // Live ZHitBoxComponent world center
     ue5::Vec3 boxExtent{};    // Live ZHitBoxComponent 3-axis half-extents
     ue5::Quat boxRot{};       // Live ZHitBoxComponent world rotation
@@ -175,6 +192,16 @@ struct PlayerEntry {
     float hp01 = 1.f;
     bool downed = false;
     bool isLocal = false;
+    ue5::Vec3 pos{};
+    float distM = 0.f;
+    bool hasPos = false;
+};
+
+struct CarriedWeaponEntry {
+    int slot = 0;
+    std::wstring name;
+    uint8_t mark = 0;
+    bool active = false;
 };
 
 struct WorldSnap {
@@ -186,6 +213,7 @@ struct WorldSnap {
     uintptr_t localCheat = 0;
     uintptr_t localAbility = 0;
     uintptr_t localArsenal = 0;
+    uintptr_t localGunsmith = 0;
     uintptr_t gameState = 0;
     bool      inMatch = false;
     bool      isHost = true;
@@ -196,8 +224,11 @@ struct WorldSnap {
     float     maxHp = 100.f;
     int       grenades = 0;
     int       maxGrenades = 0;
+    int       currentSlot = 0;
+    int       maxCarry = 2;
     bool      fieldPower = false;
     int       upgradeStacks[33]{};
+    std::vector<CarriedWeaponEntry> loadout;
     std::vector<PlayerEntry> players;
 };
 
@@ -398,6 +429,25 @@ inline bool RefreshZEnemyLive(EnemySnap& es, const ue5::Vec3& refPos) {
     es.chestPos  = readPart(ds::kEnemyPartTorso,  fbTorso);
     es.pelvisPos = readPart(ds::kEnemyPartPelvis, fbPelvis);
 
+    if (C.espSkeleton) {
+        for (int pi = 0; pi < 11; ++pi) {
+            ue5::Vec3 p = ue5::SafeRead<ue5::Vec3>(e + ds::kEnemyHitCacheBase + (uintptr_t)pi * ds::kEnemyHitCacheStride + 0x20);
+            bool ok = std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
+                      (p.x != 0.0 || p.y != 0.0 || p.z != 0.0) &&
+                      (p - root).Length() <= 240.0;
+            if (!ok) {
+                p = ue5::SafeRead<ue5::Vec3>(e + ds::kEnemyPartsBase + (uintptr_t)pi * ds::kEnemyPartStride);
+                ok = std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
+                     (p.x != 0.0 || p.y != 0.0 || p.z != 0.0) &&
+                     (p - root).Length() <= 240.0;
+            }
+            es.parts[pi] = p;
+            es.partsValid[pi] = ok;
+        }
+    }
+
+    es.visible = QueryActorVisible(e);
+
     // Live 3D velocity: prefer zero-lag ZCrowdMovement::Velocity (+0xE0), fallback to EMA tracker
     ue5::Vec3 directVel{ 0.0, 0.0, 0.0 };
     bool hasDirectVel = false;
@@ -570,6 +620,7 @@ inline bool RefreshBossLive(EnemySnap& es, const ue5::Vec3& refPos) {
         }
     }
     es.velocity = UpdateActorVelTrack(e, es.boxCenter, false, {});
+    es.visible = QueryActorVisible(e);
     return true;
 }
 
@@ -714,6 +765,11 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
         }
     }
 
+    ue5::CamView cam{};
+    g_cam.Read(cam);
+    ue5::Vec3 refPos = cam.valid ? cam.loc : ue5::Vec3{};
+    if (!cam.valid && ws.localChar) ue5::GetActorLocation(ws.localChar, refPos);
+
     // Read GameState & Players
     if (ws.gameState && ue5::GetObjClass(ws.gameState) == GCls.clsZGameState) {
         ws.round       = ue5::SafeRead<int32_t>(ws.gameState + ds::kGSRound);
@@ -728,6 +784,8 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
                 if (!ue5::IsLiveUObject(ps)) continue;
                 PlayerEntry pe{};
                 pe.ps = ps;
+                pe.pawn = ue5::SafeRead<uintptr_t>(ps + ds::kPSPawnPrivate);
+                if (!ue5::IsLiveUObject(pe.pawn)) pe.pawn = 0;
                 pe.name   = ue5::ReadFStringW(ps + ds::kPSPlayerName);
                 if (pe.name.empty()) pe.name = L"Player";
                 pe.points = ue5::SafeRead<int32_t>(ps + ds::kPSPoints);
@@ -735,56 +793,73 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
                 pe.downed = ue5::SafeRead<uint8_t>(ps + ds::kPSDowned) != 0;
                 // Check if owner matches localPC or pawn matches localChar
                 uintptr_t psOwner = ue5::SafeRead<uintptr_t>(ps + ds::kActorOwner);
-                if (psOwner == ws.localPC || i == 0) {
-                    if (!ws.localPS || psOwner == ws.localPC) {
+                if (psOwner == ws.localPC || (ws.localChar && pe.pawn == ws.localChar) || i == 0) {
+                    if (!ws.localPS || psOwner == ws.localPC || (ws.localChar && pe.pawn == ws.localChar)) {
                         ws.localPS = ps;
                         ws.points = pe.points;
                         ws.maxHp = 100.f;
                         ws.hp = std::max(0.f, std::min(1.f, pe.hp01)) * 100.f;
                         pe.isLocal = true;
+                        if (!pe.pawn && ws.localChar) pe.pawn = ws.localChar;
                     }
+                }
+                if (pe.pawn && ue5::GetActorLocation(pe.pawn, pe.pos)) {
+                    pe.hasPos = true;
+                    pe.distM = (float)((pe.pos - refPos).Length() * 0.01);
                 }
                 ws.players.push_back(std::move(pe));
             }
         }
     }
 
-    // Locate ZPlayerMetaComponent, ZClassAbilityComponent, ZArsenalKit (outer = localPS) & ZCheatComponent (outer = localPC) lazily
-    static uintptr_t s_cachedMeta = 0, s_cachedCheat = 0, s_cachedAbility = 0, s_cachedArsenal = 0;
-    bool needMeta    = !ue5::IsLiveUObject(s_cachedMeta)    || ue5::SafeRead<uintptr_t>(s_cachedMeta    + ds::kUObjOuterOff) != ws.localPS;
-    bool needAbility = !ue5::IsLiveUObject(s_cachedAbility) || ue5::SafeRead<uintptr_t>(s_cachedAbility + ds::kUObjOuterOff) != ws.localPS;
-    bool needArsenal = !ue5::IsLiveUObject(s_cachedArsenal) || ue5::SafeRead<uintptr_t>(s_cachedArsenal + ds::kUObjOuterOff) != ws.localPS;
-    bool needCheat   = !ue5::IsLiveUObject(s_cachedCheat)   || ue5::SafeRead<uintptr_t>(s_cachedCheat   + ds::kUObjOuterOff) != ws.localPC;
-    if (needMeta)    s_cachedMeta = 0;
-    if (needAbility) s_cachedAbility = 0;
-    if (needArsenal) s_cachedArsenal = 0;
-    if (needCheat)   s_cachedCheat = 0;
-    if ((needMeta || needAbility || needArsenal || needCheat) && (ws.localPS || ws.localPC)) {
+    // Locate ZPlayerMetaComponent, ZClassAbilityComponent, ZArsenalKit (outer = localPS), ZCheatComponent & ZGunsmithComponent lazily
+    static uintptr_t s_cachedMeta = 0, s_cachedCheat = 0, s_cachedAbility = 0, s_cachedArsenal = 0, s_cachedGunsmith = 0;
+    bool needMeta     = !ue5::IsLiveUObject(s_cachedMeta)     || ue5::SafeRead<uintptr_t>(s_cachedMeta     + ds::kUObjOuterOff) != ws.localPS;
+    bool needAbility  = !ue5::IsLiveUObject(s_cachedAbility)  || ue5::SafeRead<uintptr_t>(s_cachedAbility  + ds::kUObjOuterOff) != ws.localPS;
+    bool needArsenal  = !ue5::IsLiveUObject(s_cachedArsenal)  || ue5::SafeRead<uintptr_t>(s_cachedArsenal  + ds::kUObjOuterOff) != ws.localPS;
+    bool needCheat    = !ue5::IsLiveUObject(s_cachedCheat)    || ue5::SafeRead<uintptr_t>(s_cachedCheat    + ds::kUObjOuterOff) != ws.localPC;
+    bool needGunsmith = !ue5::IsLiveUObject(s_cachedGunsmith) ||
+                        (ue5::SafeRead<uintptr_t>(s_cachedGunsmith + ds::kUObjOuterOff) != ws.localPC &&
+                         ue5::SafeRead<uintptr_t>(s_cachedGunsmith + ds::kUObjOuterOff) != ws.localChar &&
+                         ue5::SafeRead<uintptr_t>(s_cachedGunsmith + ds::kUObjOuterOff) != ws.localPS);
+    if (needMeta)     s_cachedMeta = 0;
+    if (needAbility)  s_cachedAbility = 0;
+    if (needArsenal)  s_cachedArsenal = 0;
+    if (needCheat)    s_cachedCheat = 0;
+    if (needGunsmith) s_cachedGunsmith = 0;
+    if ((needMeta || needAbility || needArsenal || needCheat || needGunsmith) && (ws.localPS || ws.localPC || ws.localChar)) {
         uintptr_t chunks = ue5::SafeRead<uintptr_t>(ue5::g_base + ds::kRvaGObjects);
         int32_t numEl = ue5::SafeRead<int32_t>(ue5::g_base + ds::kRvaGObjects + ds::kGObjectsNumElemsOff);
         int32_t numCh = ue5::SafeRead<int32_t>(ue5::g_base + ds::kRvaGObjects + ds::kGObjectsNumChunksOff);
-        for (int ci = 0; ci < numCh && (needMeta || needAbility || needArsenal || needCheat); ++ci) {
+        for (int ci = 0; ci < numCh && (needMeta || needAbility || needArsenal || needCheat || needGunsmith); ++ci) {
             uintptr_t ch = ue5::SafeRead<uintptr_t>(chunks + (uintptr_t)ci * 8);
             int cnt = std::min(65536, numEl - ci * 65536);
             for (int i = 0; i < cnt; ++i) {
                 uintptr_t u = ue5::SafeRead<uintptr_t>(ch + (uintptr_t)i * ds::kFUObjectItemStride + ds::kFUObjectItemObjOff);
                 if (!u) continue;
                 uintptr_t outer = ue5::SafeRead<uintptr_t>(u + ds::kUObjOuterOff);
+                bool isLocalOuter = (ws.localPS && outer == ws.localPS) || (ws.localPC && outer == ws.localPC) || (ws.localChar && outer == ws.localChar);
+                if (!isLocalOuter) continue;
+                uintptr_t uc = ue5::GetObjClass(u);
                 if (ws.localPS && outer == ws.localPS) {
-                    uintptr_t uc = ue5::GetObjClass(u);
                     if (needMeta && GCls.clsZPlayerMeta && uc == GCls.clsZPlayerMeta) { s_cachedMeta = u; needMeta = false; }
                     else if (needAbility && GCls.clsZClassAbility && uc == GCls.clsZClassAbility) { s_cachedAbility = u; needAbility = false; }
                     else if (needArsenal && GCls.clsZArsenalKit && uc == GCls.clsZArsenalKit) { s_cachedArsenal = u; needArsenal = false; }
-                } else if (needCheat && ws.localPC && outer == ws.localPC && GCls.clsZCheat && ue5::GetObjClass(u) == GCls.clsZCheat) {
+                }
+                if (needCheat && ws.localPC && outer == ws.localPC && GCls.clsZCheat && uc == GCls.clsZCheat) {
                     s_cachedCheat = u; needCheat = false;
+                }
+                if (needGunsmith && GCls.clsZGunsmithComp && uc == GCls.clsZGunsmithComp) {
+                    s_cachedGunsmith = u; needGunsmith = false;
                 }
             }
         }
     }
-    ws.localMeta    = s_cachedMeta;
-    ws.localCheat   = s_cachedCheat;
-    ws.localAbility = s_cachedAbility;
-    ws.localArsenal = s_cachedArsenal;
+    ws.localMeta     = s_cachedMeta;
+    ws.localCheat    = s_cachedCheat;
+    ws.localAbility  = s_cachedAbility;
+    ws.localArsenal  = s_cachedArsenal;
+    ws.localGunsmith = s_cachedGunsmith;
     if (ws.localArsenal && ue5::CanRead(ws.localArsenal, ds::kArsenalMaxGrenades + 4)) {
         ws.grenades    = ue5::SafeRead<int32_t>(ws.localArsenal + ds::kArsenalGrenades);
         ws.maxGrenades = ue5::SafeRead<int32_t>(ws.localArsenal + ds::kArsenalMaxGrenades);
@@ -794,10 +869,34 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
             ws.upgradeStacks[i] = ue5::SafeRead<int32_t>(ws.localMeta + ds::kMetaUpgradeStacks + i * 4);
         }
     }
-
-    ue5::CamView cam{};
-    g_cam.Read(cam);
-    ue5::Vec3 refPos = cam.valid ? cam.loc : ue5::Vec3{};
+    if (ws.localChar && ue5::IsLiveUObject(ws.localChar)) {
+        uintptr_t wc = ue5::SafeRead<uintptr_t>(ws.localChar + ds::kCharWeaponComp);
+        if (ue5::CanRead(wc, ds::kWepCompCurrentSlot + 4)) {
+            ws.maxCarry    = ue5::SafeRead<int32_t>(wc + ds::kWepCompMaxCarry);
+            ws.currentSlot = (int)ue5::SafeRead<uint8_t>(wc + ds::kWepCompCurrentSlot);
+            uintptr_t loadPtr = ue5::SafeRead<uintptr_t>(wc + ds::kWepCompLoadout);
+            int32_t   loadCnt = ue5::SafeRead<int32_t>(wc + ds::kWepCompLoadout + 8);
+            uintptr_t bldPtr  = ue5::SafeRead<uintptr_t>(wc + ds::kWepCompBuilds);
+            int32_t   bldCnt  = ue5::SafeRead<int32_t>(wc + ds::kWepCompBuilds + 8);
+            if (loadPtr && loadCnt > 0 && loadCnt <= 12) {
+                for (int i = 0; i < loadCnt; ++i) {
+                    uintptr_t def = ue5::SafeRead<uintptr_t>(loadPtr + (uintptr_t)i * 8);
+                    CarriedWeaponEntry ce{};
+                    ce.slot = i;
+                    ce.active = (i == ws.currentSlot);
+                    if (def) {
+                        int fam = 0, pr = 0;
+                        ReadWeaponDefInfo(def, ce.name, fam, pr);
+                    }
+                    if (ce.name.empty()) ce.name = L"Weapon";
+                    if (bldPtr && i < bldCnt) {
+                        ce.mark = ue5::SafeRead<uint8_t>(bldPtr + (uintptr_t)i * ds::kWepBuildStride + ds::kWepBuildMarkOff);
+                    }
+                    ws.loadout.push_back(std::move(ce));
+                }
+            }
+        }
+    }
 
     // Process living enemies (ZEnemy + all Boss/Elite classes including ZMeatWagon, ZMuster, ZBloodSeed)
     (void)screenW; (void)screenH;

@@ -74,16 +74,21 @@ inline ue5::Vec3 PredictInterceptPoint(const ue5::Vec3& shootOrigin, const ue5::
     return pred;
 }
 
+inline bool IsBossPriorityTarget(const EnemySnap& e) {
+    return e.isBoss || e.kind == 5 || e.kind == 6 || e.kind == 7 || e.kind == 12;
+}
+
 inline bool FindBestTarget(const ue5::CamView& cam, float fovPx, int priority, int part, bool visOnly,
                            bool predict, float leadScale, const WeaponBallistics& bal,
-                           ue5::Vec3& outPredWorld, ue5::Vec3& outVel, float& outSx, float& outSy) {
+                           ue5::Vec3& outPredWorld, ue5::Vec3& outVel, float& outSx, float& outSy,
+                           EnemySnap* outSnap = nullptr) {
     if (!cam.valid) return false;
     std::vector<EnemySnap> snap;
     RefreshEnemiesForFrame(snap, cam.loc);
     if (snap.empty()) return false;
 
     float cx = cam.screenW * 0.5f, cy = cam.screenH * 0.5f;
-    float bestScore = 1e9f;
+    float bestScore = 1e12f;
     bool found = false;
 
     for (const auto& e : snap) {
@@ -96,13 +101,17 @@ inline bool FindBestTarget(const ue5::CamView& cam, float fovPx, int priority, i
         float dx = sx - cx, dy = sy - cy;
         float pxDist = std::sqrt(dx * dx + dy * dy);
         if (pxDist > fovPx) continue;
-        float score = (priority == 0) ? pxDist : e.distM;
+        float score = pxDist;
+        if (priority == 1) score = e.distM;
+        else if (priority == 2) score = (IsBossPriorityTarget(e) ? 0.f : 100000.f) + pxDist;
+        else if (priority == 3) score = e.hp + pxDist * 0.01f;
         if (score < bestScore) {
             bestScore = score;
             outPredWorld = predWp;
             outVel = e.velocity;
             outSx = sx;
             outSy = sy;
+            if (outSnap) *outSnap = e;
             found = true;
         }
     }
@@ -113,19 +122,31 @@ inline bool FindBestTarget(const ue5::CamView& cam, float fovPx, int priority, i
 inline void TickAimAssist(const ue5::CamView& cam, float dtSec) {
     static float s_remX = 0.f, s_remY = 0.f;
     g_aimHasLock = false;
-    if (!C.aimEnabled || g_menuOpen || !cam.valid) { s_remX = s_remY = 0.f; return; }
+    if (!C.aimEnabled || g_menuOpen || !cam.valid) {
+        s_remX = s_remY = 0.f;
+        std::lock_guard<std::mutex> lk(g_lockInfoMtx);
+        g_aimLockInfo.valid = false;
+        return;
+    }
 
     WeaponBallistics bal = ReadActiveBallistics();
     ue5::Vec3 wp{}, vel{};
     float sx = 0.f, sy = 0.f;
-    if (!FindBestTarget(cam, C.aimFov, C.aimPriority, C.aimPart, C.aimVisOnly, C.aimPredict, C.aimLeadScale, bal, wp, vel, sx, sy)) {
+    EnemySnap locked{};
+    if (!FindBestTarget(cam, C.aimFov, C.aimPriority, C.aimPart, C.aimVisOnly, C.aimPredict, C.aimLeadScale, bal, wp, vel, sx, sy, &locked)) {
         s_remX = s_remY = 0.f;
+        std::lock_guard<std::mutex> lk(g_lockInfoMtx);
+        g_aimLockInfo.valid = false;
         return;
     }
 
     g_aimHasLock = true;
     g_aimLockX = sx;
     g_aimLockY = sy;
+    {
+        std::lock_guard<std::mutex> lk(g_lockInfoMtx);
+        g_aimLockInfo = { true, false, IsBossPriorityTarget(locked), locked.visible, locked.hp, locked.maxHp, locked.distM, sx, sy, locked.label };
+    }
 
     if (!IsTriggerActive(C.aimTrigger, C.aimKey)) { s_remX = s_remY = 0.f; return; }
 
@@ -188,14 +209,24 @@ inline void TickAimAssist(const ue5::CamView& cam, float dtSec) {
 // Update BT visual lock indicator on worker loop (shows predicted intercept point!)
 inline void TickBtIndicator(const ue5::CamView& cam) {
     g_btHasLock = false;
-    if (!C.btEnabled || !cam.valid) return;
+    if (!C.btEnabled || !cam.valid) {
+        std::lock_guard<std::mutex> lk(g_lockInfoMtx);
+        g_btLockInfo.valid = false;
+        return;
+    }
     WeaponBallistics bal = ReadActiveBallistics();
     ue5::Vec3 wp{}, vel{};
     float sx = 0.f, sy = 0.f;
-    if (FindBestTarget(cam, C.btFov, C.btPriority, C.btPart, C.btVisOnly, C.btPredict, C.btLeadScale, bal, wp, vel, sx, sy)) {
+    EnemySnap locked{};
+    if (FindBestTarget(cam, C.btFov, C.btPriority, C.btPart, C.btVisOnly, C.btPredict, C.btLeadScale, bal, wp, vel, sx, sy, &locked)) {
         g_btHasLock = true;
         g_btLockX = sx;
         g_btLockY = sy;
+        std::lock_guard<std::mutex> lk(g_lockInfoMtx);
+        g_btLockInfo = { true, true, IsBossPriorityTarget(locked), locked.visible, locked.hp, locked.maxHp, locked.distM, sx, sy, locked.label };
+    } else {
+        std::lock_guard<std::mutex> lk(g_lockInfoMtx);
+        g_btLockInfo.valid = false;
     }
 }
 

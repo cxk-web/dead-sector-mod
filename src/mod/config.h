@@ -18,6 +18,7 @@ struct Config {
     bool  espEnemy        = false;
     bool  espBox2D        = true;
     bool  espBox3D        = false;
+    bool  espSkeleton     = false;
     bool  espVisCheck     = false;
     bool  espName         = true;
     bool  espDist         = true;
@@ -28,6 +29,15 @@ struct Config {
     bool  espRays         = false;
     bool  espIsland       = true;
     float espEnemyMaxDist = 250.f;
+
+    // ---- 1b. Tactical HUD & Teammate ESP ----
+    bool  espOffscreen       = false;
+    float espOffscreenRadius = 260.f;
+    bool  espCrosshair       = false;
+    bool  espTargetInfo      = true;
+    bool  espTeammate        = false;
+    bool  espTeammateBox     = true;
+    bool  espTeammateDowned  = true;
 
     // ---- 2. Weapon ESP (Independent) ----
     bool  espWeapon       = false;
@@ -81,7 +91,7 @@ struct Config {
     int   btTrigger       = 0;
     int   btKey           = VK_LBUTTON;
 
-    // ---- 5. Weapon Tuning ----
+    // ---- 5. Weapon Tuning & Deep Mods (v1.7) ----
     bool  infMag          = false;
     bool  infReserve      = false;
     bool  infGrenades     = false;
@@ -93,26 +103,51 @@ struct Config {
     float elemChance      = -1.f; // <0 = untouched, 0..100 = override
     int   refillKey       = 0;
 
+    int   wepForceElement = 0;    // 0=Vanilla, 1=Fire, 2=Frost, 3=Shock, 4=Acid
+    float wepElemPowerMul = 1.f;  // 1.0..10.0
+    bool  wepFullAuto     = false;
+    bool  wepNoFalloff    = false;
+    bool  wepInstantBall  = false; // High-velocity / zero-drop laser ballistics
+    float wepBulletSpdMul = 1.f;   // 1.0..8.0
+    int   wepPierceBonus  = 0;     // 0..8 living-target + cover penetration bonus
+    int   wepPelletMul    = 1;     // 1..20 pellet count multiplier (engine ray cap 62)
+    int   wepMaxCarry     = 0;     // 0=Vanilla, 3..8 expanded carry slots
+    bool  wepFreeShop     = false; // Zero-cost weapon prices (WallBuy/Shop defs)
+
     // ---- 6. Enemy Management (No Wave / No Loop) ----
-    float enemyHpMul      = 1.f;
-    float enemySpeedMul   = 1.f;
-    float enemyDmgMul     = 1.f;
-    bool  oneHitKill      = false;
-    bool  freezeEnemies   = false;
-    bool  autoClear       = false;
-    int   summonCount     = 1;
+    float enemyHpMul        = 1.f;
+    float enemySpeedMul     = 1.f;
+    float enemyDmgMul       = 1.f;
+    bool  oneHitKill        = false;
+    bool  freezeEnemies     = false;
+    bool  autoClear         = false;
+    bool  vacuumEnemies     = false;
+    float vacuumDist        = 4.5f;
+    bool  vacuumIncludeBoss = false;
+    int   vacuumKey         = 0;
+    int   summonCount       = 1;
 
     // ---- 7. Player State & Movement (No Loop) ----
     bool  godMode         = false;
     bool  skillNoCooldown = false;
+    bool  infStamina      = false;
     float playerSpeedMul  = 1.f;
+    float jumpMul         = 1.f;
+    float gravityScale    = 1.f;
     float pointsMul       = 1.f;
     bool  infPoints       = false;
+    bool  timeScaleOn     = false;
+    float timeScale       = 1.f;
+    int   timeScaleKey    = 0;
+    bool  supplyMagnet    = false;
     bool  flyMode         = false;
     bool  noclipMode      = false;
     float flySpeed        = 12.f;
+    float blinkMaxDist    = 60.f;
+    int   blinkKey        = 0;
+    int   bookmarkKey     = 0;
 
-    // ---- 8. Camera & Co-op ----
+    // ---- 8. Camera, Co-op Squad Buffs & Host Room Guard (v1.8) ----
     bool  thirdPerson     = false;
     float tpDist          = 3.2f;
     float tpFov           = 90.f;
@@ -120,8 +155,12 @@ struct Config {
     bool  spinView        = false;
     float spinYawSpeed    = 360.f;
     float spinPitch       = 89.f;
-    bool  hostAntiFly     = false;
-    bool  hostAntiCrash   = false;
+    bool  coopAllGod      = false; // Host: All-squad God Mode (blocks ApplyDamage & SetHealth01 for all players)
+    bool  coopAutoRevive  = false; // Host: Auto-revive downed teammates
+    bool  coopAllInfAmmo  = false; // Host: Refill squad ammo & grenades continuously
+    bool  hostAntiFly     = false; // Host: Reset flying/speed-hacking remote clients back to ground
+    bool  hostAntiCrash   = false; // Host: Cap active standard enemies to prevent spam/crash
+    int   hostMaxEnemies  = 120;   // 40..250 safety cap for hostAntiCrash
 
     // ---- 9. ESP Colors (RGB 0xRRGGBB) ----
     int colEnemyBox     = 0x76EBFF;
@@ -138,6 +177,11 @@ struct Config {
     int colPropGunsmith = 0xFF9F43;
     int colPropCache    = 0x55EFC4;
     int colPropExtra    = 0xA29BFE;
+    int colSkeleton     = 0xFFE680;
+    int colOffscreen    = 0xFF6B81;
+    int colCrosshair    = 0x76EBFF;
+    int colTeammate     = 0x55EFC4;
+    int colTeammateDown = 0xFF5566;
 };
 
 inline Config C;
@@ -164,6 +208,7 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
         { "espEnemy", CF_BOOL, &C.espEnemy, 0, 1 },
         { "espBox2D", CF_BOOL, &C.espBox2D, 0, 1 },
         { "espBox3D", CF_BOOL, &C.espBox3D, 0, 1 },
+        { "espSkeleton", CF_BOOL, &C.espSkeleton, 0, 1 },
         { "espVisCheck", CF_BOOL, &C.espVisCheck, 0, 1 },
         { "espName", CF_BOOL, &C.espName, 0, 1 },
         { "espDist", CF_BOOL, &C.espDist, 0, 1 },
@@ -174,6 +219,13 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
         { "espRays", CF_BOOL, &C.espRays, 0, 1 },
         { "espIsland", CF_BOOL, &C.espIsland, 0, 1 },
         { "espEnemyMaxDist", CF_FLOAT, &C.espEnemyMaxDist, 10, 500 },
+        { "espOffscreen", CF_BOOL, &C.espOffscreen, 0, 1 },
+        { "espOffscreenRadius", CF_FLOAT, &C.espOffscreenRadius, 100, 500 },
+        { "espCrosshair", CF_BOOL, &C.espCrosshair, 0, 1 },
+        { "espTargetInfo", CF_BOOL, &C.espTargetInfo, 0, 1 },
+        { "espTeammate", CF_BOOL, &C.espTeammate, 0, 1 },
+        { "espTeammateBox", CF_BOOL, &C.espTeammateBox, 0, 1 },
+        { "espTeammateDowned", CF_BOOL, &C.espTeammateDowned, 0, 1 },
 
         { "espWeapon", CF_BOOL, &C.espWeapon, 0, 1 },
         { "espWeaponDist", CF_FLOAT, &C.espWeaponDist, 10, 300 },
@@ -214,7 +266,7 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
         { "aimLeadScale", CF_FLOAT, &C.aimLeadScale, 0.f, 2.f },
         { "aimFov", CF_FLOAT, &C.aimFov, 20, 800 },
         { "aimStrength", CF_FLOAT, &C.aimStrength, 0, 10 },
-        { "aimPriority", CF_INT, &C.aimPriority, 0, 1 },
+        { "aimPriority", CF_INT, &C.aimPriority, 0, 3 },
         { "aimPart", CF_INT, &C.aimPart, 0, 2 },
         { "aimTrigger", CF_INT, &C.aimTrigger, 0, 4 },
         { "aimKey", CF_INT, &C.aimKey, 0, 255 },
@@ -227,7 +279,7 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
         { "btLeadScale", CF_FLOAT, &C.btLeadScale, 0.f, 2.f },
         { "btFov", CF_FLOAT, &C.btFov, 20, 800 },
         { "btChance", CF_FLOAT, &C.btChance, 0, 100 },
-        { "btPriority", CF_INT, &C.btPriority, 0, 1 },
+        { "btPriority", CF_INT, &C.btPriority, 0, 3 },
         { "btPart", CF_INT, &C.btPart, 0, 2 },
         { "btTrigger", CF_INT, &C.btTrigger, 0, 4 },
         { "btKey", CF_INT, &C.btKey, 0, 255 },
@@ -242,6 +294,16 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
         { "wepReloadMul", CF_FLOAT, &C.wepReloadMul, 0.2f, 10.f },
         { "elemChance", CF_FLOAT, &C.elemChance, -1.f, 100.f },
         { "refillKey", CF_INT, &C.refillKey, 0, 255 },
+        { "wepForceElement", CF_INT, &C.wepForceElement, 0, 4 },
+        { "wepElemPowerMul", CF_FLOAT, &C.wepElemPowerMul, 1.f, 10.f },
+        { "wepFullAuto", CF_BOOL, &C.wepFullAuto, 0, 1 },
+        { "wepNoFalloff", CF_BOOL, &C.wepNoFalloff, 0, 1 },
+        { "wepInstantBall", CF_BOOL, &C.wepInstantBall, 0, 1 },
+        { "wepBulletSpdMul", CF_FLOAT, &C.wepBulletSpdMul, 1.f, 8.f },
+        { "wepPierceBonus", CF_INT, &C.wepPierceBonus, 0, 8 },
+        { "wepPelletMul", CF_INT, &C.wepPelletMul, 1, 20 },
+        { "wepMaxCarry", CF_INT, &C.wepMaxCarry, 0, 8 },
+        { "wepFreeShop", CF_BOOL, &C.wepFreeShop, 0, 1 },
 
         { "enemyHpMul", CF_FLOAT, &C.enemyHpMul, 0.05f, 9999999.f },
         { "enemySpeedMul", CF_FLOAT, &C.enemySpeedMul, 0.1f, 5.f },
@@ -249,20 +311,40 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
         { "oneHitKill", CF_BOOL, &C.oneHitKill, 0, 1 },
         { "freezeEnemies", CF_BOOL, &C.freezeEnemies, 0, 1 },
         { "autoClear", CF_BOOL, &C.autoClear, 0, 1 },
+        { "vacuumEnemies", CF_BOOL, &C.vacuumEnemies, 0, 1 },
+        { "vacuumDist", CF_FLOAT, &C.vacuumDist, 1.5f, 15.f },
+        { "vacuumIncludeBoss", CF_BOOL, &C.vacuumIncludeBoss, 0, 1 },
+        { "vacuumKey", CF_INT, &C.vacuumKey, 0, 255 },
 
         { "godMode", CF_BOOL, &C.godMode, 0, 1 },
         { "skillNoCooldown", CF_BOOL, &C.skillNoCooldown, 0, 1 },
+        { "infStamina", CF_BOOL, &C.infStamina, 0, 1 },
         { "playerSpeedMul", CF_FLOAT, &C.playerSpeedMul, 1.f, 20.f },
+        { "jumpMul", CF_FLOAT, &C.jumpMul, 0.5f, 5.f },
+        { "gravityScale", CF_FLOAT, &C.gravityScale, 0.1f, 2.f },
         { "pointsMul", CF_FLOAT, &C.pointsMul, 0.1f, 100.f },
         { "infPoints", CF_BOOL, &C.infPoints, 0, 1 },
+        { "timeScaleOn", CF_BOOL, &C.timeScaleOn, 0, 1 },
+        { "timeScale", CF_FLOAT, &C.timeScale, 0.15f, 3.f },
+        { "timeScaleKey", CF_INT, &C.timeScaleKey, 0, 255 },
+        { "supplyMagnet", CF_BOOL, &C.supplyMagnet, 0, 1 },
         { "flyMode", CF_BOOL, &C.flyMode, 0, 1 },
         { "noclipMode", CF_BOOL, &C.noclipMode, 0, 1 },
         { "flySpeed", CF_FLOAT, &C.flySpeed, 2.f, 40.f },
+        { "blinkMaxDist", CF_FLOAT, &C.blinkMaxDist, 10.f, 200.f },
+        { "blinkKey", CF_INT, &C.blinkKey, 0, 255 },
+        { "bookmarkKey", CF_INT, &C.bookmarkKey, 0, 255 },
 
         { "thirdPerson", CF_BOOL, &C.thirdPerson, 0, 1 },
         { "tpDist", CF_FLOAT, &C.tpDist, 1.f, 12.f },
         { "tpFov", CF_FLOAT, &C.tpFov, 45.f, 120.f },
         { "tpKey", CF_INT, &C.tpKey, 0, 255 },
+        { "coopAllGod", CF_BOOL, &C.coopAllGod, 0, 1 },
+        { "coopAutoRevive", CF_BOOL, &C.coopAutoRevive, 0, 1 },
+        { "coopAllInfAmmo", CF_BOOL, &C.coopAllInfAmmo, 0, 1 },
+        { "hostAntiFly", CF_BOOL, &C.hostAntiFly, 0, 1 },
+        { "hostAntiCrash", CF_BOOL, &C.hostAntiCrash, 0, 1 },
+        { "hostMaxEnemies", CF_INT, &C.hostMaxEnemies, 40, 250 },
 
         { "colEnemyBox", CF_HEX, &C.colEnemyBox, 0, 0xFFFFFF },
         { "colEnemyVis", CF_HEX, &C.colEnemyVis, 0, 0xFFFFFF },
@@ -278,6 +360,11 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
         { "colPropGunsmith", CF_HEX, &C.colPropGunsmith, 0, 0xFFFFFF },
         { "colPropCache", CF_HEX, &C.colPropCache, 0, 0xFFFFFF },
         { "colPropExtra", CF_HEX, &C.colPropExtra, 0, 0xFFFFFF },
+        { "colSkeleton", CF_HEX, &C.colSkeleton, 0, 0xFFFFFF },
+        { "colOffscreen", CF_HEX, &C.colOffscreen, 0, 0xFFFFFF },
+        { "colCrosshair", CF_HEX, &C.colCrosshair, 0, 0xFFFFFF },
+        { "colTeammate", CF_HEX, &C.colTeammate, 0, 0xFFFFFF },
+        { "colTeammateDown", CF_HEX, &C.colTeammateDown, 0, 0xFFFFFF },
     };
     return tbl;
 }

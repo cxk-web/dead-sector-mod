@@ -9,14 +9,42 @@
 namespace ds_mod {
 
 // ---- Baseline snapshots for clean restoration on disable or unload ----
+struct FireModeBaseline {
+    uint8_t mode = 0;
+    int32_t burstCount = 1;
+    float   burstCooldown = 0.f;
+};
+
 struct WeaponBaseline {
-    float damage = 0.f;
-    float rpm = 0.f;
-    float reloadSec = 0.f;
-    float spreadRad = 0.f;
-    float adsSpread = 0.f;
-    float recoilRad = 0.f;
-    float elemChance = 0.f;
+    float   damage = 0.f;
+    float   rpm = 0.f;
+    float   reloadSec = 0.f;
+    float   spreadRad = 0.f;
+    float   adsSpread = 0.f;
+    float   recoilRad = 0.f;
+    float   elemChance = 0.f;
+    float   elemPower = 1.f;
+    uint8_t element = 0;
+    uint8_t bAutomatic = 0;
+    int32_t pierceTier = 0;
+    int32_t livingPierce = 0;
+    int32_t muzzleEnergyJ = 0;
+    int32_t pellets = 1;
+    float   rangeM = 100.f;
+    float   falloffStartM = 50.f;
+    float   falloffMinScale = 0.5f;
+    float   projSpeed = 3200.f;
+    float   projGravity = 1.f;
+    int32_t price = 0;
+    std::vector<FireModeBaseline> fireModes;
+};
+
+struct AmmoDefBaseline {
+    float   muzzleVel = 0.f;
+    float   ret100 = 0.85f;
+    float   syncWin = 0.05f;
+    float   penBudget = 0.f;
+    int32_t maxHops = 0;
 };
 
 struct EnemyBaseline {
@@ -24,11 +52,17 @@ struct EnemyBaseline {
     float   speed = 0.f;
 };
 
-inline std::unordered_map<uintptr_t, WeaponBaseline> g_wepBase;
-inline std::unordered_map<uintptr_t, EnemyBaseline>  g_enemyBase;
+inline std::unordered_map<uintptr_t, WeaponBaseline>  g_wepBase;
+inline std::unordered_map<uintptr_t, AmmoDefBaseline> g_ammoBase;
+inline std::unordered_map<uintptr_t, int32_t>         g_shopPriceBase;
+inline std::unordered_map<uintptr_t, EnemyBaseline>   g_enemyBase;
+inline int32_t g_baseMaxCarry = -1;
+inline bool    g_prevInstantBall = false;
+inline float   g_prevBulletSpdMul = 1.f;
 inline float g_baseWalkSpeed = 0.f;
 inline float g_baseCrouchSpeed = 0.f;
 inline float g_baseGravity = 1.f;
+inline float g_baseJumpZ = 420.f;
 inline float g_baseMaxHp = 110.f;
 inline int   g_savedPoints = -1;
 inline bool  g_hasPlayerBase = false;
@@ -37,6 +71,18 @@ inline bool  g_prevInfAmmo = false;
 inline bool  g_prevFly = false;
 inline bool  g_prevNoclip = false;
 inline bool  g_prevTP = false;
+inline bool  g_prevTimeActive = false;
+inline float g_prevTimeVal = 1.f;
+
+// Teleport Bookmarks (4 custom saved locations)
+struct TeleportBookmark {
+    bool         valid = false;
+    ue5::Vec3    pos{};
+    ue5::Rotator rot{};
+};
+inline std::mutex       g_bmMtx;
+inline TeleportBookmark g_bookmarks[4]{};
+inline int              g_activeBookmark = 0;
 inline std::atomic<uint64_t>  g_mtTickCount{0};
 inline std::atomic<bool>      g_unloadRestoreDone{false};
 inline std::atomic<bool>      g_wantUnloadRestore{false};
@@ -143,21 +189,48 @@ enum MtJobKind : int {
     JOB_SUMMON_AIRCRATE,
     JOB_SUMMON_SUPPLY_DROP,
     JOB_TP_PLAYERS_HERE,
+    JOB_TP_TO_POS,
+    JOB_TP_NEAREST_SPOT,
+    JOB_BLINK_CROSSHAIR,
+    JOB_SAVE_BOOKMARK,
+    JOB_TP_BOOKMARK,
+    JOB_COOP_REVIVE_PLAYER,
+    JOB_COOP_GIVE_POINTS,
+    JOB_COOP_TP_TO_PLAYER,
+    JOB_COOP_PULL_PLAYER,
+    JOB_COOP_REFILL_PLAYER,
+    JOB_COOP_TOGGLE_FREEZE,
+    JOB_COOP_UNFREEZE_ALL,
+    JOB_COOP_KICK_PLAYER,
+    JOB_COOP_REVIVE_ALL,
+    JOB_COOP_REFILL_ALL,
+    JOB_COOP_POINTS_ALL,
+    JOB_COOP_GIVE_WEAPON_ONE,
+    JOB_COOP_GIVE_WEAPON_ALL,
+    JOB_COOP_GIVE_UPGRADE_ONE,
+    JOB_COOP_GIVE_UPGRADE_ALL,
+    JOB_GIVE_UPGRADE_MULTI,
+    JOB_RESET_UPGRADES,
+    JOB_GUNSMITH_SET_MARK,
+    JOB_GUNSMITH_OPEN_UI,
+    JOB_WEAPON_SELECT_SLOT,
     JOB_RESTORE_ALL
 };
 
 struct MtJob {
-    MtJobKind kind = JOB_REFILL_AMMO;
-    int       argI = 0;
+    MtJobKind  kind = JOB_REFILL_AMMO;
+    int        argI = 0;
     ue5::FName argName{};
+    uintptr_t  argPtr = 0;
+    ue5::Vec3  argVec{};
 };
 
 inline std::mutex        g_jobMtx;
 inline std::deque<MtJob> g_jobQueue;
 
-inline void QueueJob(MtJobKind kind, int argI = 0, ue5::FName argName = {}) {
+inline void QueueJob(MtJobKind kind, int argI = 0, ue5::FName argName = {}, uintptr_t argPtr = 0, ue5::Vec3 argVec = {}) {
     std::lock_guard<std::mutex> lk(g_jobMtx);
-    if (g_jobQueue.size() < 256) g_jobQueue.push_back({ kind, argI, argName });
+    if (g_jobQueue.size() < 256) g_jobQueue.push_back({ kind, argI, argName, argPtr, argVec });
 }
 
 // Scoped helper for invoking ZCheatComponent native helpers safely on Game Thread
@@ -223,6 +296,72 @@ inline void TriggerDraftMT(uintptr_t meta, int round) {
     offer((void*)meta, round > 0 ? round : 1);
 }
 
+// ---- Official Field Upgrade Reset (ZPlayerMetaComponent::RebuildModStats 0x593C4C0 + RefreshAndRep 0x59329B0) ----
+// Preserves class passive & permanent meta unlocks while cleanly clearing all 33 in-match field upgrades!
+inline bool ResetFieldUpgradesMT(uintptr_t meta) {
+    if (!meta || !ue5::IsLiveUObject(meta) || !ue5::g_base) return false;
+    for (int i = 0; i < 33; ++i) {
+        ue5::SafeWrite<int32_t>(meta + ds::kMetaUpgradeStacks + (uintptr_t)i * 4, 0);
+    }
+    ue5::SafeWrite<int32_t>(meta + ds::kMetaPickedHistory + 8, 0); // PickedHistory.Num = 0
+    ue5::SafeWrite<int32_t>(meta + ds::kMetaTotalPicked, 0);
+
+    using VoidMetaFn = void(__fastcall*)(void*);
+    ((VoidMetaFn)(ue5::g_base + ds::kRvaZMetaRebuildModStats))((void*)meta);
+    ((VoidMetaFn)(ue5::g_base + ds::kRvaZMetaRefreshMods))((void*)meta);
+
+    {
+        std::lock_guard<std::mutex> lk(g_snapMtx);
+        for (int i = 0; i < 33; ++i) g_worldSnap.upgradeStacks[i] = 0;
+    }
+    return true;
+}
+
+// ---- Gunsmith Mark Upgrade & Remote Bench UI (Game Thread) ----
+inline bool GunsmithSetMarkMT(const WorldSnap& ws, int mode) {
+    // mode: 0 = current slot +1 Mark (up to 5), 1 = current slot Mark V (5), 2 = all carried slots Mark V (5)
+    if (!ws.localChar || !ue5::IsLiveUObject(ws.localChar)) return false;
+    uintptr_t wc = ue5::SafeRead<uintptr_t>(ws.localChar + ds::kCharWeaponComp);
+    if (!ue5::CanRead(wc, ds::kWepCompCurrentSlot + 4)) return false;
+    uintptr_t bldPtr = ue5::SafeRead<uintptr_t>(wc + ds::kWepCompBuilds);
+    int32_t   bldCnt = ue5::SafeRead<int32_t>(wc + ds::kWepCompBuilds + 8);
+    uint8_t   curSlot = ue5::SafeRead<uint8_t>(wc + ds::kWepCompCurrentSlot);
+    if (!bldPtr || bldCnt <= 0 || bldCnt > 12) return false;
+
+    int updated = 0;
+    auto applySlot = [&](int s) {
+        if (s < 0 || s >= bldCnt) return;
+        uintptr_t addr = bldPtr + (uintptr_t)s * ds::kWepBuildStride + ds::kWepBuildMarkOff;
+        uint8_t cur = ue5::SafeRead<uint8_t>(addr);
+        uint8_t nxt = (mode == 0) ? (uint8_t)std::min(5, (int)cur + 1) : 5;
+        ue5::SafeWrite<uint8_t>(addr, nxt);
+        ++updated;
+    };
+    if (mode == 2) {
+        for (int i = 0; i < bldCnt; ++i) applySlot(i);
+    } else {
+        applySlot((int)curSlot);
+    }
+    if (updated > 0) {
+        // Trigger replication/refresh via OnRep_Loadout if present
+        uintptr_t fnRep = ue5::FindFunctionOnClass(ue5::GetObjClass(wc), "OnRep_Loadout");
+        if (fnRep) ue5::CallProcessEvent(wc, fnRep, nullptr);
+    }
+    return updated > 0;
+}
+
+inline bool GunsmithOpenRemoteMT(const WorldSnap& ws) {
+    if (!ws.localGunsmith || !ue5::IsLiveUObject(ws.localGunsmith)) return false;
+    uintptr_t bench = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_snapMtx);
+        for (const auto& p : g_propSpotSnap) {
+            if (p.kind == PSK_GUNSMITH && ue5::IsLiveUObject(p.actor)) { bench = p.actor; break; }
+        }
+    }
+    return ue5::GunsmithClientOpenNative(ws.localGunsmith, bench);
+}
+
 // ---- Refill Ammo directly on ZWeaponComponent::State.Ammo ----
 inline void RefillAmmoMT(uintptr_t localChar, bool mag, bool reserve) {
     if (!localChar || !ue5::IsLiveUObject(localChar)) return;
@@ -254,41 +393,148 @@ inline void RefillAmmoMT(uintptr_t localChar, bool mag, bool reserve) {
     }
 }
 
-// ---- Weapon Tuning (with baseline tracking & restore) ----
+// ---- Weapon Tuning & v1.7 Deep Mods (with full baseline tracking & clean unload restore) ----
 inline void ApplyWeaponTuningMT(uintptr_t localChar, bool forceRestore = false) {
+    // 1) Free Shop / WallBuy Weapon Prices across all loaded ZWeaponDef assets
+    {
+        bool wantFree = !forceRestore && C.wepFreeShop;
+        if (wantFree || !g_shopPriceBase.empty()) {
+            std::vector<uintptr_t> allDefs;
+            {
+                std::lock_guard<std::mutex> lk(g_snapMtx);
+                allDefs.reserve(g_armoryDefs.size());
+                for (const auto& d : g_armoryDefs) if (d.asset) allDefs.push_back(d.asset);
+            }
+            if (wantFree) {
+                for (uintptr_t def : allDefs) {
+                    if (!ue5::CanRead(def, ds::kWepDefPrice + 4)) continue;
+                    if (g_shopPriceBase.find(def) == g_shopPriceBase.end()) {
+                        g_shopPriceBase[def] = ue5::SafeRead<int32_t>(def + ds::kWepDefPrice);
+                    }
+                    if (ue5::SafeRead<int32_t>(def + ds::kWepDefPrice) != 0) {
+                        ue5::SafeWrite<int32_t>(def + ds::kWepDefPrice, 0);
+                    }
+                }
+            } else {
+                for (const auto& kv : g_shopPriceBase) {
+                    if (ue5::CanRead(kv.first, ds::kWepDefPrice + 4)) {
+                        ue5::SafeWrite<int32_t>(kv.first + ds::kWepDefPrice, kv.second);
+                    }
+                }
+                g_shopPriceBase.clear();
+            }
+        }
+    }
+
     if (!localChar || !ue5::IsLiveUObject(localChar)) return;
     uintptr_t wcomp = ue5::SafeRead<uintptr_t>(localChar + ds::kCharWeaponComp);
     if (!ue5::CanRead(wcomp, ds::kWepCompCurrentSlot + 4)) return;
 
+    // 2) Loadout Slot Expansion (ZWeaponComponent::MaxCarry @ +0x00E0)
+    {
+        if (g_baseMaxCarry < 0) {
+            int32_t curMax = ue5::SafeRead<int32_t>(wcomp + ds::kWepCompMaxCarry);
+            if (curMax >= 1 && curMax <= 12) g_baseMaxCarry = curMax;
+            else g_baseMaxCarry = 2;
+        }
+        if (forceRestore || C.wepMaxCarry <= 0) {
+            if (g_baseMaxCarry > 0) ue5::SafeWrite<int32_t>(wcomp + ds::kWepCompMaxCarry, g_baseMaxCarry);
+        } else {
+            int32_t wantSlots = std::max(g_baseMaxCarry, std::min(8, C.wepMaxCarry));
+            ue5::SafeWrite<int32_t>(wcomp + ds::kWepCompMaxCarry, wantSlots);
+        }
+    }
+
+    // Invalidate Aimbot/BT ballistics cache whenever ballistic tuning changes so lead prediction stays exact!
+    if (forceRestore || C.wepInstantBall != g_prevInstantBall || fabsf(C.wepBulletSpdMul - g_prevBulletSpdMul) > 0.01f) {
+        g_prevInstantBall  = !forceRestore && C.wepInstantBall;
+        g_prevBulletSpdMul = forceRestore ? 1.f : C.wepBulletSpdMul;
+        std::lock_guard<std::mutex> lk(g_balMtx);
+        g_wepBalCache.clear();
+    }
+
     uintptr_t loadPtr = ue5::SafeRead<uintptr_t>(wcomp + ds::kWepCompLoadout);
     int32_t   loadCnt = ue5::SafeRead<int32_t>(wcomp + ds::kWepCompLoadout + 8);
-    if (!loadPtr || loadCnt <= 0 || loadCnt > 8) return;
+    if (!loadPtr || loadCnt <= 0 || loadCnt > 12) return;
 
     for (int i = 0; i < loadCnt; ++i) {
         uintptr_t def = ue5::SafeRead<uintptr_t>(loadPtr + (uintptr_t)i * 8);
-        if (!ue5::CanRead(def, ds::kWepDefReloadSeconds + 8)) continue;
+        if (!ue5::CanRead(def, ds::kWepDefPrice + 8)) continue;
 
         auto it = g_wepBase.find(def);
         if (it == g_wepBase.end()) {
             WeaponBaseline b{};
-            b.damage     = ue5::SafeRead<float>(def + ds::kWepDefDamage);
-            b.rpm        = ue5::SafeRead<float>(def + ds::kWepDefRpm);
-            b.reloadSec  = ue5::SafeRead<float>(def + ds::kWepDefReloadSeconds);
-            b.spreadRad  = ue5::SafeRead<float>(def + ds::kWepDefSpreadRad);
-            b.adsSpread  = ue5::SafeRead<float>(def + ds::kWepDefAdsSpreadScale);
-            b.recoilRad  = ue5::SafeRead<float>(def + ds::kWepDefRecoilRad);
-            b.elemChance = ue5::SafeRead<float>(def + ds::kWepDefElementChance);
-            it = g_wepBase.emplace(def, b).first;
+            b.damage          = ue5::SafeRead<float>(def + ds::kWepDefDamage);
+            b.rpm             = ue5::SafeRead<float>(def + ds::kWepDefRpm);
+            b.reloadSec       = ue5::SafeRead<float>(def + ds::kWepDefReloadSeconds);
+            b.spreadRad       = ue5::SafeRead<float>(def + ds::kWepDefSpreadRad);
+            b.adsSpread       = ue5::SafeRead<float>(def + ds::kWepDefAdsSpreadScale);
+            b.recoilRad       = ue5::SafeRead<float>(def + ds::kWepDefRecoilRad);
+            b.elemChance      = ue5::SafeRead<float>(def + ds::kWepDefElementChance);
+            b.elemPower       = ue5::SafeRead<float>(def + ds::kWepDefElementPower);
+            b.element         = ue5::SafeRead<uint8_t>(def + ds::kWepDefElement);
+            b.bAutomatic      = ue5::SafeRead<uint8_t>(def + ds::kWepDefAutomatic);
+            b.pierceTier      = ue5::SafeRead<int32_t>(def + ds::kWepDefPierceTier);
+            b.livingPierce    = ue5::SafeRead<int32_t>(def + ds::kWepDefLivingPierce);
+            b.muzzleEnergyJ   = ue5::SafeRead<int32_t>(def + ds::kWepDefMuzzleEnergyJ);
+            b.pellets         = ue5::SafeRead<int32_t>(def + ds::kWepDefPellets);
+            b.rangeM          = ue5::SafeRead<float>(def + ds::kWepDefRangeM);
+            b.falloffStartM   = ue5::SafeRead<float>(def + ds::kWepDefFalloffStartM);
+            b.falloffMinScale = ue5::SafeRead<float>(def + ds::kWepDefFalloffMinScale);
+            b.projSpeed       = ue5::SafeRead<float>(def + ds::kWepDefProjSpeed);
+            b.projGravity     = ue5::SafeRead<float>(def + ds::kWepDefProjGravity);
+            b.price           = ue5::SafeRead<int32_t>(def + ds::kWepDefPrice);
+
+            uintptr_t fmPtr = ue5::SafeRead<uintptr_t>(def + ds::kWepDefFireModes);
+            int32_t   fmCnt = ue5::SafeRead<int32_t>(def + ds::kWepDefFireModes + 8);
+            if (fmPtr && fmCnt > 0 && fmCnt <= 8) {
+                for (int fi = 0; fi < fmCnt; ++fi) {
+                    uintptr_t eAddr = fmPtr + (uintptr_t)fi * 0x10;
+                    if (!ue5::CanRead(eAddr, 0x10)) break;
+                    FireModeBaseline fmb{};
+                    fmb.mode          = ue5::SafeRead<uint8_t>(eAddr + 0x00);
+                    fmb.burstCount    = ue5::SafeRead<int32_t>(eAddr + 0x04);
+                    fmb.burstCooldown = ue5::SafeRead<float>(eAddr + 0x0C);
+                    b.fireModes.push_back(fmb);
+                }
+            }
+            it = g_wepBase.emplace(def, std::move(b)).first;
         }
         const WeaponBaseline& b = it->second;
+
+        uintptr_t fmPtr = ue5::SafeRead<uintptr_t>(def + ds::kWepDefFireModes);
+        int32_t   fmCnt = ue5::SafeRead<int32_t>(def + ds::kWepDefFireModes + 8);
+        uint8_t   fireModel = ue5::SafeRead<uint8_t>(def + ds::kWepDefFireModel);
+
         if (forceRestore) {
-            ue5::SafeWrite<float>(def + ds::kWepDefDamage,        b.damage);
-            ue5::SafeWrite<float>(def + ds::kWepDefRpm,           b.rpm);
-            ue5::SafeWrite<float>(def + ds::kWepDefReloadSeconds, b.reloadSec);
-            ue5::SafeWrite<float>(def + ds::kWepDefSpreadRad,     b.spreadRad);
-            ue5::SafeWrite<float>(def + ds::kWepDefAdsSpreadScale,b.adsSpread);
-            ue5::SafeWrite<float>(def + ds::kWepDefRecoilRad,     b.recoilRad);
-            ue5::SafeWrite<float>(def + ds::kWepDefElementChance, b.elemChance);
+            ue5::SafeWrite<float>(def + ds::kWepDefDamage,          b.damage);
+            ue5::SafeWrite<float>(def + ds::kWepDefRpm,             b.rpm);
+            ue5::SafeWrite<float>(def + ds::kWepDefReloadSeconds,   b.reloadSec);
+            ue5::SafeWrite<float>(def + ds::kWepDefSpreadRad,       b.spreadRad);
+            ue5::SafeWrite<float>(def + ds::kWepDefAdsSpreadScale,  b.adsSpread);
+            ue5::SafeWrite<float>(def + ds::kWepDefRecoilRad,       b.recoilRad);
+            ue5::SafeWrite<uint8_t>(def + ds::kWepDefElement,       b.element);
+            ue5::SafeWrite<float>(def + ds::kWepDefElementChance,   b.elemChance);
+            ue5::SafeWrite<float>(def + ds::kWepDefElementPower,    b.elemPower);
+            ue5::SafeWrite<uint8_t>(def + ds::kWepDefAutomatic,     b.bAutomatic);
+            ue5::SafeWrite<int32_t>(def + ds::kWepDefPierceTier,    b.pierceTier);
+            ue5::SafeWrite<int32_t>(def + ds::kWepDefLivingPierce,  b.livingPierce);
+            ue5::SafeWrite<int32_t>(def + ds::kWepDefMuzzleEnergyJ, b.muzzleEnergyJ);
+            ue5::SafeWrite<int32_t>(def + ds::kWepDefPellets,       b.pellets);
+            ue5::SafeWrite<float>(def + ds::kWepDefRangeM,          b.rangeM);
+            ue5::SafeWrite<float>(def + ds::kWepDefFalloffStartM,   b.falloffStartM);
+            ue5::SafeWrite<float>(def + ds::kWepDefFalloffMinScale, b.falloffMinScale);
+            ue5::SafeWrite<float>(def + ds::kWepDefProjSpeed,       b.projSpeed);
+            ue5::SafeWrite<float>(def + ds::kWepDefProjGravity,     b.projGravity);
+            if (fmPtr && fmCnt > 0) {
+                int n = std::min(fmCnt, (int)b.fireModes.size());
+                for (int fi = 0; fi < n; ++fi) {
+                    uintptr_t eAddr = fmPtr + (uintptr_t)fi * 0x10;
+                    ue5::SafeWrite<uint8_t>(eAddr + 0x00, b.fireModes[fi].mode);
+                    ue5::SafeWrite<int32_t>(eAddr + 0x04, b.fireModes[fi].burstCount);
+                    ue5::SafeWrite<float>(eAddr + 0x0C,   b.fireModes[fi].burstCooldown);
+                }
+            }
         } else {
             ue5::SafeWrite<float>(def + ds::kWepDefDamage,        b.damage * C.wepDamageMul);
             ue5::SafeWrite<float>(def + ds::kWepDefRpm,           b.rpm * C.wepRpmMul);
@@ -296,13 +542,105 @@ inline void ApplyWeaponTuningMT(uintptr_t localChar, bool forceRestore = false) 
             ue5::SafeWrite<float>(def + ds::kWepDefSpreadRad,     C.noSpread ? 0.f : b.spreadRad);
             ue5::SafeWrite<float>(def + ds::kWepDefAdsSpreadScale,C.noSpread ? 0.f : b.adsSpread);
             ue5::SafeWrite<float>(def + ds::kWepDefRecoilRad,     C.noRecoil ? 0.f : b.recoilRad);
+
+            // Force Element Enchant (0=Vanilla, 1=Fire, 2=Frost, 3=Shock, 4=Acid) + Power Mul
+            uint8_t wantElem = (C.wepForceElement >= 1 && C.wepForceElement <= 4) ? (uint8_t)C.wepForceElement : b.element;
+            ue5::SafeWrite<uint8_t>(def + ds::kWepDefElement, wantElem);
             if (C.elemChance >= 0.f) {
                 ue5::SafeWrite<float>(def + ds::kWepDefElementChance, C.elemChance * 0.01f);
+            } else if (C.wepForceElement >= 1) {
+                ue5::SafeWrite<float>(def + ds::kWepDefElementChance, std::max(b.elemChance, 1.f));
             } else {
                 ue5::SafeWrite<float>(def + ds::kWepDefElementChance, b.elemChance);
             }
+            float basePow = (b.elemPower > 0.05f) ? b.elemPower : 1.f;
+            ue5::SafeWrite<float>(def + ds::kWepDefElementPower, basePow * C.wepElemPowerMul);
+
+            // Full-Auto Fire Control Conversion
+            ue5::SafeWrite<uint8_t>(def + ds::kWepDefAutomatic, C.wepFullAuto ? 1 : b.bAutomatic);
+            if (fmPtr && fmCnt > 0) {
+                int n = std::min(fmCnt, (int)b.fireModes.size());
+                for (int fi = 0; fi < n; ++fi) {
+                    uintptr_t eAddr = fmPtr + (uintptr_t)fi * 0x10;
+                    if (C.wepFullAuto) {
+                        ue5::SafeWrite<uint8_t>(eAddr + 0x00, 2); // EZFireMode::Auto
+                        ue5::SafeWrite<int32_t>(eAddr + 0x04, 1);
+                        ue5::SafeWrite<float>(eAddr + 0x0C,   0.f);
+                    } else {
+                        ue5::SafeWrite<uint8_t>(eAddr + 0x00, b.fireModes[fi].mode);
+                        ue5::SafeWrite<int32_t>(eAddr + 0x04, b.fireModes[fi].burstCount);
+                        ue5::SafeWrite<float>(eAddr + 0x0C,   b.fireModes[fi].burstCooldown);
+                    }
+                }
+            }
+
+            // Living-Target Penetration (+0x1E0, verified 0x5B46525) + Armor/Cover Pierce (+0x68 & MuzzleEnergyJ +0x6C)
+            // + Pellet Multiplier (1..20x, clamped to engine ray cap 62 verified at 0x516F0A3!)
+            ue5::SafeWrite<int32_t>(def + ds::kWepDefLivingPierce,  b.livingPierce + C.wepPierceBonus);
+            ue5::SafeWrite<int32_t>(def + ds::kWepDefPierceTier,    (C.wepPierceBonus > 0) ? std::max(3, b.pierceTier + C.wepPierceBonus) : b.pierceTier);
+            ue5::SafeWrite<int32_t>(def + ds::kWepDefMuzzleEnergyJ, (C.wepPierceBonus > 0) ? std::max(b.muzzleEnergyJ, b.muzzleEnergyJ * (1 + C.wepPierceBonus)) : b.muzzleEnergyJ);
+            int32_t basePel = std::max(1, b.pellets);
+            int32_t wantPel = (C.wepPelletMul > 1) ? std::min(62, basePel * C.wepPelletMul) : b.pellets;
+            ue5::SafeWrite<int32_t>(def + ds::kWepDefPellets, wantPel);
+
+            // Zero Damage Falloff
+            if (C.wepNoFalloff) {
+                ue5::SafeWrite<float>(def + ds::kWepDefRangeM,          std::max(b.rangeM, 600.f));
+                ue5::SafeWrite<float>(def + ds::kWepDefFalloffStartM,   std::max(b.falloffStartM, 600.f));
+                ue5::SafeWrite<float>(def + ds::kWepDefFalloffMinScale, 1.f);
+            } else {
+                ue5::SafeWrite<float>(def + ds::kWepDefRangeM,          b.rangeM);
+                ue5::SafeWrite<float>(def + ds::kWepDefFalloffStartM,   b.falloffStartM);
+                ue5::SafeWrite<float>(def + ds::kWepDefFalloffMinScale, b.falloffMinScale);
+            }
+
+            // Projectile Velocity & Zero Gravity (Grenade/Rocket launchers)
+            if (fireModel == 1) {
+                float spdMul = C.wepInstantBall ? std::max(4.f, C.wepBulletSpdMul) : C.wepBulletSpdMul;
+                ue5::SafeWrite<float>(def + ds::kWepDefProjSpeed,   b.projSpeed * spdMul);
+                ue5::SafeWrite<float>(def + ds::kWepDefProjGravity, C.wepInstantBall ? 0.f : b.projGravity);
+            }
+        }
+
+        // 3) Ballistic MothAmmoDef tuning (High-Velocity / Zero Drag / Super Penetration Budget)
+        if (fireModel == 0 && ue5::g_base) {
+            bool needAmmoMod = !forceRestore && (C.wepInstantBall || C.wepBulletSpdMul > 1.02f || C.wepPierceBonus > 0);
+            if (needAmmoMod || !g_ammoBase.empty()) {
+                using GetAmmoFn = void*(__fastcall*)(void*, int32_t);
+                uintptr_t ammo = (uintptr_t)((GetAmmoFn)(ue5::g_base + ds::kRvaGetWeaponAmmoDef))((void*)def, 0);
+                if (ue5::CanRead(ammo, ds::kAmmoDefMaxHops + 4)) {
+                    auto ait = g_ammoBase.find(ammo);
+                    if (ait == g_ammoBase.end() && needAmmoMod) {
+                        AmmoDefBaseline ab{};
+                        ab.muzzleVel = ue5::SafeRead<float>(ammo + ds::kAmmoDefMuzzleVel);
+                        ab.ret100    = ue5::SafeRead<float>(ammo + ds::kAmmoDefRetained100m);
+                        ab.syncWin   = ue5::SafeRead<float>(ammo + ds::kAmmoDefSyncWindow);
+                        ab.penBudget = ue5::SafeRead<float>(ammo + ds::kAmmoDefPenBudget);
+                        ab.maxHops   = ue5::SafeRead<int32_t>(ammo + ds::kAmmoDefMaxHops);
+                        ait = g_ammoBase.emplace(ammo, ab).first;
+                    }
+                    if (ait != g_ammoBase.end()) {
+                        const AmmoDefBaseline& ab = ait->second;
+                        if (forceRestore || !needAmmoMod) {
+                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefMuzzleVel,    ab.muzzleVel);
+                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefRetained100m, ab.ret100);
+                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefSyncWindow,   ab.syncWin);
+                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefPenBudget,    ab.penBudget);
+                            ue5::SafeWrite<int32_t>(ammo + ds::kAmmoDefMaxHops,    ab.maxHops);
+                        } else {
+                            float spdMul = C.wepInstantBall ? std::max(5.f, C.wepBulletSpdMul) : C.wepBulletSpdMul;
+                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefMuzzleVel,    ab.muzzleVel * spdMul);
+                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefRetained100m, C.wepInstantBall ? 1.f : ab.ret100);
+                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefSyncWindow,   C.wepInstantBall ? 0.25f : ab.syncWin);
+                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefPenBudget,    ab.penBudget + (float)C.wepPierceBonus * 250.f);
+                            ue5::SafeWrite<int32_t>(ammo + ds::kAmmoDefMaxHops,    ab.maxHops + C.wepPierceBonus);
+                        }
+                    }
+                }
+            }
         }
     }
+    if (forceRestore) g_ammoBase.clear();
 }
 
 // ---- Enemy Attribute Tuning & Clear (Direct PersistentLevel->Actors scan — works every 3s forever!) ----
@@ -377,8 +715,11 @@ inline void ApplyPlayerAndMoveMT(const WorldSnap& ws, float dt, bool forceRestor
         g_baseWalkSpeed   = ue5::SafeRead<float>(mv + ds::kMoveMaxWalkSpeed);
         g_baseCrouchSpeed = ue5::SafeRead<float>(mv + ds::kMoveMaxWalkCrouched);
         g_baseGravity     = ue5::SafeRead<float>(mv + ds::kMoveGravityScale);
+        g_baseJumpZ       = ue5::SafeRead<float>(mv + ds::kMoveJumpZVel);
         g_baseMaxHp       = ue5::SafeRead<float>(ch + ds::kCharMaxHealth);
         if (g_baseWalkSpeed < 100.f) g_baseWalkSpeed = 450.f;
+        if (g_baseGravity < 0.05f || g_baseGravity > 10.f) g_baseGravity = 1.f;
+        if (g_baseJumpZ < 100.f || g_baseJumpZ > 2000.f) g_baseJumpZ = 420.f;
         if (g_baseMaxHp < 10.f) g_baseMaxHp = 110.f;
         g_hasPlayerBase = true;
     }
@@ -455,10 +796,33 @@ inline void ApplyPlayerAndMoveMT(const WorldSnap& ws, float dt, bool forceRestor
                 }
                 g_prevFly = true;
             } else if (g_prevFly) {
-                ue5::SafeWrite<float>(mv + ds::kMoveGravityScale, g_hasPlayerBase ? g_baseGravity : 1.f);
+                ue5::SafeWrite<float>(mv + ds::kMoveGravityScale, g_hasPlayerBase ? (g_baseGravity * C.gravityScale) : C.gravityScale);
                 ue5::SetMovementModeNative(mv, 1, 0); // MOVE_Walking
                 g_prevFly = false;
             }
+        }
+
+        // Super Jump & Low Gravity (when not flying) + clean restoration
+        if (forceRestore) {
+            ue5::SafeWrite<float>(mv + ds::kMoveJumpZVel,     g_hasPlayerBase ? g_baseJumpZ   : 420.f);
+            ue5::SafeWrite<float>(mv + ds::kMoveGravityScale, g_hasPlayerBase ? g_baseGravity : 1.f);
+        } else if (!C.flyMode) {
+            ue5::SafeWrite<float>(mv + ds::kMoveJumpZVel,     (g_hasPlayerBase ? g_baseJumpZ   : 420.f) * C.jumpMul);
+            ue5::SafeWrite<float>(mv + ds::kMoveGravityScale, (g_hasPlayerBase ? g_baseGravity : 1.f)   * C.gravityScale);
+        }
+    }
+
+    // Infinite Sprint Stamina (CL-16282 verified: ZCharacterMovementComponent +0x1015 exhausted, +0x1018 cur, +0xFE0 baseMax * +0x1128 scale)
+    if (!forceRestore && C.infStamina && ue5::CanRead(mv, ds::kMoveStaminaScale + 4)) {
+        ue5::SafeWrite<uint8_t>(mv + ds::kMoveStaminaExhausted, 0);
+        float baseMax = ue5::SafeRead<float>(mv + ds::kMoveStaminaBaseMax);
+        float scale   = ue5::SafeRead<float>(mv + ds::kMoveStaminaScale);
+        if (!std::isfinite(baseMax) || baseMax <= 0.1f || baseMax > 10000.f) baseMax = 100.f;
+        if (!std::isfinite(scale)   || scale   <= 0.1f || scale   > 20.f)    scale   = 1.f;
+        float fullStam = baseMax * scale;
+        float curStam  = ue5::SafeRead<float>(mv + ds::kMoveStaminaCur);
+        if (!std::isfinite(curStam) || curStam < fullStam * 0.99f) {
+            ue5::SafeWrite<float>(mv + ds::kMoveStaminaCur, fullStam);
         }
     }
 
@@ -692,6 +1056,461 @@ inline bool SummonSupplyDropMT(const WorldSnap& ws, uint8_t kind) {
     return true;
 }
 
+// ---- Global Time Dilation (Bullet Time / Speed-up, continuously re-enforced after Dead Time!) ----
+inline void ApplyTimeDilationMT(uintptr_t world, bool forceRestore = false) {
+    if (!world || !ue5::IsLiveUObject(world)) return;
+    bool want = !forceRestore && C.timeScaleOn;
+    float target = want ? std::max(0.15f, std::min(3.0f, C.timeScale)) : 1.0f;
+    if (want) {
+        // Re-apply immediately whenever Dead Time (or any game event) overwrites AWorldSettings::TimeDilation (+0x400)!
+        float live = ue5::GetGlobalTimeDilationNative(world);
+        if (!g_prevTimeActive || fabsf(live - target) > 0.005f || fabsf(target - g_prevTimeVal) > 0.005f) {
+            if (ue5::SetGlobalTimeDilationNative(world, target)) {
+                g_prevTimeActive = true;
+                g_prevTimeVal = target;
+            }
+        }
+    } else if (g_prevTimeActive || forceRestore) {
+        if (ue5::SetGlobalTimeDilationNative(world, 1.0f)) {
+            g_prevTimeActive = false;
+            g_prevTimeVal = 1.0f;
+        }
+    }
+}
+
+// ---- Native LineOfSight Visibility Refresh (Game Thread, throttled ~65ms, zero hooks!) ----
+inline void RefreshVisibilityMT(uintptr_t localPC) {
+    if (!localPC || !ue5::IsLiveUObject(localPC)) return;
+    if (!C.espVisCheck && !(C.aimEnabled && C.aimVisOnly) && !(C.btEnabled && C.btVisOnly)) return;
+    ue5::CamView cam{};
+    if (!g_cam.Read(cam) || !cam.valid) return;
+
+    std::vector<uintptr_t> actors;
+    {
+        std::lock_guard<std::mutex> lk(g_snapMtx);
+        actors.reserve(g_enemySnap.size());
+        for (const auto& e : g_enemySnap) {
+            if (e.distM <= C.espEnemyMaxDist) actors.push_back(e.actor);
+        }
+    }
+    std::unordered_map<uintptr_t, bool> fresh;
+    fresh.reserve(actors.size());
+    for (uintptr_t a : actors) {
+        if (!ue5::IsLiveUObject(a)) continue;
+        bool vis = ue5::LineOfSightToNative(localPC, a, cam.loc, false);
+        fresh[a] = vis;
+    }
+    std::lock_guard<std::mutex> lk(g_visMtx);
+    g_visCache = std::move(fresh);
+}
+
+// ---- Enemy Vacuum (Pull living enemies to front of player, Solo/Host only!) ----
+inline void ApplyVacuumEnemiesMT(const WorldSnap& ws) {
+    if (!C.vacuumEnemies || !ws.localChar || !ue5::IsLiveUObject(ws.localChar)) return;
+    ue5::Vec3 center{};
+    if (!ComputeFrontSpawnPos(ws, (double)C.vacuumDist * 100.0, 10.0, center)) return;
+
+    std::vector<std::pair<uintptr_t, bool>> targets;
+    {
+        std::lock_guard<std::mutex> lk(g_snapMtx);
+        for (const auto& e : g_enemySnap) {
+            if (e.isBoss && !C.vacuumIncludeBoss) continue;
+            targets.push_back({ e.actor, e.isBoss });
+        }
+    }
+    int idx = 0;
+    for (const auto& kv : targets) {
+        uintptr_t e = kv.first;
+        if (!ue5::IsLiveUObject(e)) continue;
+        if (!kv.second && ue5::SafeRead<uint8_t>(e + ds::kEnemyLifeState) != 0) continue;
+        // Slight spiral ring scatter (radius 45cm) prevents stacked NaN physics collisions
+        double ang = (double)idx * 2.3999632; // golden angle
+        double rad = std::min(90.0, 22.0 * std::sqrt((double)(idx + 1)));
+        ue5::Vec3 dst{ center.x + std::cos(ang) * rad, center.y + std::sin(ang) * rad, center.z };
+        ue5::Rotator rot{ 0.0, 0.0, 0.0 };
+        ue5::TeleportActorNative(e, dst, rot, true);
+        ++idx;
+        if (idx >= 48) break;
+    }
+}
+
+// ---- Supply Drop Magnet (Pull ZSupplyDrop pickups to player feet, Solo/Host!) ----
+inline void ApplySupplyMagnetMT(const WorldSnap& ws) {
+    if (!C.supplyMagnet || !ws.localChar || !ue5::IsLiveUObject(ws.localChar)) return;
+    uintptr_t world = ue5::GetGWorld();
+    uintptr_t plevel = world ? ue5::SafeRead<uintptr_t>(world + ds::kWorldPersistentLevel) : 0;
+    if (!ue5::CanRead(plevel, ds::kLevelActors + 16)) return;
+    ue5::Vec3 pPos{};
+    if (!ue5::GetActorLocation(ws.localChar, pPos)) return;
+
+    uintptr_t dropCls = GCls.clsZSupplyDrop;
+    if (!dropCls && ue5::g_base) {
+        using StaticClsFn = void*(__fastcall*)();
+        dropCls = (uintptr_t)((StaticClsFn)(ue5::g_base + ds::kRvaSupplyDropStaticClass))();
+        GCls.clsZSupplyDrop = dropCls;
+    }
+    if (!dropCls) return;
+
+    uintptr_t aptr = ue5::SafeRead<uintptr_t>(plevel + ds::kLevelActors);
+    int32_t   acnt = ue5::SafeRead<int32_t>(plevel + ds::kLevelActors + 8);
+    if (!aptr || acnt <= 0 || acnt > 65536) return;
+
+    ue5::Rotator zrot{ 0.0, 0.0, 0.0 };
+    for (int i = 0; i < acnt; ++i) {
+        uintptr_t a = ue5::SafeRead<uintptr_t>(aptr + (uintptr_t)i * 8);
+        if (!a || !ue5::IsLiveUObject(a)) continue;
+        if (ue5::GetObjClass(a) != dropCls) continue;
+        ue5::Vec3 dpos{};
+        if (!ue5::GetActorLocation(a, dpos)) continue;
+        double dist = (dpos - pPos).Length();
+        if (dist > 60.0 && dist < 15000.0) {
+            ue5::TeleportActorNative(a, { pPos.x, pPos.y, pPos.z - 25.0 }, zrot, true);
+        }
+    }
+}
+
+// ---- Teleport / Blink / Nearest Spot Helpers (Game Thread) ----
+inline bool TeleportLocalPlayerMT(const WorldSnap& ws, const ue5::Vec3& dst, const ue5::Rotator* optRot = nullptr) {
+    if (!ws.localChar || !ue5::IsLiveUObject(ws.localChar)) return false;
+    ue5::Rotator rot{};
+    if (optRot) rot = *optRot;
+    else if (ws.localPC && ue5::CanRead(ws.localPC, ds::kPCControlRot + 24))
+        rot = ue5::SafeRead<ue5::Rotator>(ws.localPC + ds::kPCControlRot);
+    return ue5::TeleportActorNative(ws.localChar, dst, rot, true);
+}
+
+inline bool BlinkCrosshairMT(const WorldSnap& ws) {
+    if (!ws.localChar || !ue5::IsLiveUObject(ws.localChar) || !ws.world) return false;
+    ue5::CamView cam{};
+    if (!g_cam.Read(cam) || !cam.valid) return false;
+    double maxCm = (double)std::max(10.f, std::min(200.f, C.blinkMaxDist)) * 100.0;
+    ue5::Vec3 start = cam.loc + cam.forward * 45.0;
+    ue5::Vec3 end   = cam.loc + cam.forward * maxCm;
+    ue5::Vec3 hitPt{}, hitNorm{};
+    ue5::Vec3 dst{};
+    if (ue5::LineTraceSingleNative(ws.world, start, end, ws.localChar, hitPt, hitNorm)) {
+        // Step off impacted surface along normal + lift to capsule half-height so player never clips into floors/walls
+        double nLen = hitNorm.Length();
+        if (nLen > 0.1) hitNorm = hitNorm * (1.0 / nLen);
+        else hitNorm = { 0.0, 0.0, 1.0 };
+        dst = hitPt + hitNorm * 58.0;
+        if (hitNorm.z > 0.5) dst.z = hitPt.z + 92.0;
+    } else {
+        dst = end;
+    }
+    return TeleportLocalPlayerMT(ws, dst);
+}
+
+inline bool TeleportNearestSpotMT(const WorldSnap& ws, int spotKind) {
+    // 0=Gunsmith, 1=Unlooted Stash, 2=AirCrate, 3=BlackMarket, 4=Generator
+    if (!ws.localChar || !ue5::IsLiveUObject(ws.localChar)) return false;
+    ue5::Vec3 pPos{};
+    if (!ue5::GetActorLocation(ws.localChar, pPos)) return false;
+
+    double bestDist = 1e18;
+    ue5::Vec3 bestPos{};
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lk(g_snapMtx);
+        if (spotKind == 3) {
+            for (const auto& s : g_weaponSpotSnap) {
+                if (s.kind != WSK_MARKET) continue;
+                double d = (s.pos - pPos).Length();
+                if (d < bestDist) { bestDist = d; bestPos = s.pos; found = true; }
+            }
+        } else {
+            PropSpotKind want = (spotKind == 0) ? PSK_GUNSMITH : (spotKind == 1 ? PSK_CACHE : (spotKind == 2 ? PSK_AIRCRATE : PSK_GEN));
+            for (const auto& s : g_propSpotSnap) {
+                if (s.kind != want) continue;
+                if (spotKind == 1 && s.bLooted) continue;
+                double d = (s.pos - pPos).Length();
+                if (d < bestDist) { bestDist = d; bestPos = s.pos; found = true; }
+            }
+        }
+    }
+    if (!found) return false;
+    return TeleportLocalPlayerMT(ws, { bestPos.x, bestPos.y, bestPos.z + 115.0 });
+}
+
+// ---- v1.8 Co-op Squad Buffs & Host Room Guard State / Helpers (Game Thread) ----
+struct FrozenPlayerState {
+    ue5::Vec3 anchorPos{};
+    float     origWalkSpeed = 0.f;
+    bool      savedSpeed = false;
+};
+
+inline std::mutex g_coopGuardMtx;
+inline std::unordered_map<uintptr_t, FrozenPlayerState> g_frozenPlayers;
+inline std::unordered_map<uintptr_t, ue5::Vec3>         g_safeGroundPos;
+inline std::unordered_map<uintptr_t, uintptr_t>         g_playerMetaCache;
+inline std::atomic<int>                                 g_antiFlyBlockedCnt{0};
+inline std::atomic<int>                                 g_antiCrashCulledCnt{0};
+
+inline bool IsPlayerFrozen(uintptr_t ps) {
+    if (!ps) return false;
+    std::lock_guard<std::mutex> lk(g_coopGuardMtx);
+    return g_frozenPlayers.find(ps) != g_frozenPlayers.end();
+}
+
+inline int FrozenPlayerCount() {
+    std::lock_guard<std::mutex> lk(g_coopGuardMtx);
+    return (int)g_frozenPlayers.size();
+}
+
+// Locate ANY player's ZPlayerMetaComponent (Outer == targetPS) lazily via GObjects
+inline uintptr_t FindPlayerMetaMT(const WorldSnap& ws, uintptr_t targetPS) {
+    if (!targetPS || !ue5::IsLiveUObject(targetPS) || !GCls.clsZPlayerMeta) return 0;
+    if (targetPS == ws.localPS && ue5::IsLiveUObject(ws.localMeta)) return ws.localMeta;
+    {
+        auto it = g_playerMetaCache.find(targetPS);
+        if (it != g_playerMetaCache.end() && ue5::IsLiveUObject(it->second) &&
+            ue5::SafeRead<uintptr_t>(it->second + ds::kUObjOuterOff) == targetPS) {
+            return it->second;
+        }
+    }
+    uintptr_t chunks = ue5::SafeRead<uintptr_t>(ue5::g_base + ds::kRvaGObjects);
+    int32_t numEl = ue5::SafeRead<int32_t>(ue5::g_base + ds::kRvaGObjects + ds::kGObjectsNumElemsOff);
+    int32_t numCh = ue5::SafeRead<int32_t>(ue5::g_base + ds::kRvaGObjects + ds::kGObjectsNumChunksOff);
+    if (!chunks || numEl <= 0 || numCh <= 0 || numCh > 128) return 0;
+    for (int ci = 0; ci < numCh; ++ci) {
+        uintptr_t ch = ue5::SafeRead<uintptr_t>(chunks + (uintptr_t)ci * 8);
+        if (!ue5::CanRead(ch, 24)) continue;
+        int cnt = std::min(65536, numEl - ci * 65536);
+        for (int i = 0; i < cnt; ++i) {
+            uintptr_t u = ue5::SafeRead<uintptr_t>(ch + (uintptr_t)i * ds::kFUObjectItemStride + ds::kFUObjectItemObjOff);
+            if (!u) continue;
+            if (ue5::SafeRead<uintptr_t>(u + ds::kUObjOuterOff) != targetPS) continue;
+            if (ue5::GetObjClass(u) == GCls.clsZPlayerMeta) {
+                if (g_playerMetaCache.size() > 32) g_playerMetaCache.clear();
+                g_playerMetaCache[targetPS] = u;
+                return u;
+            }
+        }
+    }
+    return 0;
+}
+
+inline bool RevivePlayerMT(uintptr_t ps) {
+    if (!ps || !ue5::IsLiveUObject(ps)) return false;
+    uintptr_t pawn = ue5::SafeRead<uintptr_t>(ps + ds::kPSPawnPrivate);
+    if (ue5::IsLiveUObject(pawn)) {
+        float mx = ue5::SafeRead<float>(pawn + ds::kCharMaxHealth);
+        ue5::SafeWrite<float>(pawn + ds::kCharHealth, mx > 10.f ? mx : 110.f);
+    }
+    ue5::SafeWrite<uint8_t>(ps + ds::kPSDowned, 0);
+    ue5::SafeWrite<float>(ps + ds::kPSHealth01, 1.f);
+    return true;
+}
+
+inline bool RefillPlayerArsenalMT(uintptr_t ps, uintptr_t pawn) {
+    bool did = false;
+    if (!pawn && ps && ue5::IsLiveUObject(ps)) {
+        pawn = ue5::SafeRead<uintptr_t>(ps + ds::kPSPawnPrivate);
+    }
+    if (pawn && ue5::IsLiveUObject(pawn)) {
+        RefillAmmoMT(pawn, true, true);
+        did = true;
+    }
+    if (ps && ue5::IsLiveUObject(ps) && ue5::g_base) {
+        using GetKitFn = void*(__fastcall*)(void*);
+        uintptr_t kit = (uintptr_t)((GetKitFn)(ue5::g_base + ds::kRvaArsenalGetOrCreate))((void*)ps);
+        if (ue5::IsLiveUObject(kit) && ue5::CanRead(kit, ds::kArsenalMaxGrenades + 4)) {
+            int32_t cur = ue5::SafeRead<int32_t>(kit + ds::kArsenalGrenades);
+            int32_t mx  = ue5::SafeRead<int32_t>(kit + ds::kArsenalMaxGrenades);
+            if (mx <= 0) mx = 4;
+            if (cur < mx) {
+                using AddGrenFn = int32_t(__fastcall*)(void*, int32_t);
+                ((AddGrenFn)(ue5::g_base + ds::kRvaArsenalAddGrenades))((void*)kit, mx - cur);
+            }
+            did = true;
+        }
+    }
+    return did;
+}
+
+inline bool GiveWeaponToPlayerMT(uintptr_t ps, uintptr_t wepDef) {
+    if (!ps || !wepDef || !ue5::IsLiveUObject(ps) || !ue5::IsLiveUObject(wepDef)) return false;
+    uintptr_t pawn = ue5::SafeRead<uintptr_t>(ps + ds::kPSPawnPrivate);
+    if (!ue5::IsLiveUObject(pawn)) return false;
+    uintptr_t wc = ue5::SafeRead<uintptr_t>(pawn + ds::kCharWeaponComp);
+    if (!ue5::IsLiveUObject(wc)) return false;
+    return ue5::WeaponGiveDefNative(wc, wepDef) >= 0;
+}
+
+inline int ToggleFreezePlayerMT(const WorldSnap& ws, uintptr_t ps) {
+    // Returns: 1 = frozen, 0 = unfrozen, -1 = failed / refused (local player)
+    if (!ws.isHost || !ps || ps == ws.localPS || !ue5::IsLiveUObject(ps)) return -1;
+    std::lock_guard<std::mutex> lk(g_coopGuardMtx);
+    auto it = g_frozenPlayers.find(ps);
+    if (it != g_frozenPlayers.end()) {
+        if (it->second.savedSpeed) {
+            uintptr_t pawn = ue5::SafeRead<uintptr_t>(ps + ds::kPSPawnPrivate);
+            uintptr_t mv   = ue5::IsLiveUObject(pawn) ? ue5::SafeRead<uintptr_t>(pawn + ds::kCharMovement) : 0;
+            if (ue5::IsLiveUObject(mv) && ue5::CanRead(mv, ds::kMoveMaxWalkSpeed + 4)) {
+                ue5::SafeWrite<float>(mv + ds::kMoveMaxWalkSpeed, it->second.origWalkSpeed);
+            }
+        }
+        g_frozenPlayers.erase(it);
+        return 0;
+    }
+    uintptr_t pawn = ue5::SafeRead<uintptr_t>(ps + ds::kPSPawnPrivate);
+    if (!ue5::IsLiveUObject(pawn)) return -1;
+    FrozenPlayerState st{};
+    if (!ue5::GetActorLocation(pawn, st.anchorPos)) return -1;
+    uintptr_t mv = ue5::SafeRead<uintptr_t>(pawn + ds::kCharMovement);
+    if (ue5::IsLiveUObject(mv) && ue5::CanRead(mv, ds::kMoveMaxWalkSpeed + 4)) {
+        float cur = ue5::SafeRead<float>(mv + ds::kMoveMaxWalkSpeed);
+        if (std::isfinite(cur) && cur > 10.f) {
+            st.origWalkSpeed = cur;
+            st.savedSpeed = true;
+            ue5::SafeWrite<float>(mv + ds::kMoveMaxWalkSpeed, 0.f);
+        }
+    }
+    g_frozenPlayers[ps] = st;
+    return 1;
+}
+
+inline void UnfreezeAllPlayersMT() {
+    std::lock_guard<std::mutex> lk(g_coopGuardMtx);
+    for (const auto& kv : g_frozenPlayers) {
+        if (!kv.second.savedSpeed || !ue5::IsLiveUObject(kv.first)) continue;
+        uintptr_t pawn = ue5::SafeRead<uintptr_t>(kv.first + ds::kPSPawnPrivate);
+        uintptr_t mv   = ue5::IsLiveUObject(pawn) ? ue5::SafeRead<uintptr_t>(pawn + ds::kCharMovement) : 0;
+        if (ue5::IsLiveUObject(mv) && ue5::CanRead(mv, ds::kMoveMaxWalkSpeed + 4)) {
+            ue5::SafeWrite<float>(mv + ds::kMoveMaxWalkSpeed, kv.second.origWalkSpeed);
+        }
+    }
+    g_frozenPlayers.clear();
+}
+
+inline bool KickPlayerMT(const WorldSnap& ws, uintptr_t targetPS) {
+    if (!ws.isHost || !targetPS || targetPS == ws.localPS || !ue5::IsLiveUObject(targetPS)) return false;
+    uintptr_t pc = ue5::SafeRead<uintptr_t>(targetPS + ds::kActorOwner);
+    if (!pc || pc == ws.localPC || !ue5::IsLiveUObject(pc)) return false;
+    uintptr_t conn = ue5::GetPCNetConnectionNative(pc);
+    if (!conn || !ue5::IsLiveUObject(conn)) return false;
+    // Remove from frozen list before disconnecting
+    {
+        std::lock_guard<std::mutex> lk(g_coopGuardMtx);
+        g_frozenPlayers.erase(targetPS);
+        g_safeGroundPos.erase(targetPS);
+    }
+    return ue5::CloseNetConnectionNative(conn);
+}
+
+inline void ApplyCoopAndHostGuardMT(const WorldSnap& ws, bool forceRestore = false) {
+    if (forceRestore) {
+        UnfreezeAllPlayersMT();
+        std::lock_guard<std::mutex> lk(g_coopGuardMtx);
+        g_safeGroundPos.clear();
+        g_playerMetaCache.clear();
+        return;
+    }
+    if (!ws.isHost || !ws.inMatch) return;
+
+    ULONGLONG now = GetTickCount64();
+
+    // 1) Auto-Revive Downed Teammates
+    if (C.coopAutoRevive) {
+        for (const auto& p : ws.players) {
+            if (!p.ps || !ue5::IsLiveUObject(p.ps)) continue;
+            bool downed = ue5::SafeRead<uint8_t>(p.ps + ds::kPSDowned) != 0;
+            float hp01  = ue5::SafeRead<float>(p.ps + ds::kPSHealth01);
+            if (downed || hp01 <= 0.02f) RevivePlayerMT(p.ps);
+        }
+    }
+
+    // 2) Continuous Squad Infinite Ammo & Grenades (throttled ~250ms)
+    static ULONGLONG s_lastSquadAmmo = 0;
+    if (C.coopAllInfAmmo && now - s_lastSquadAmmo >= 250) {
+        s_lastSquadAmmo = now;
+        for (const auto& p : ws.players) {
+            if (!p.ps || !ue5::IsLiveUObject(p.ps)) continue;
+            RefillPlayerArsenalMT(p.ps, p.pawn);
+        }
+    }
+
+    // 3) Enforce Frozen Remote Players (pin location + zero walk speed)
+    {
+        std::lock_guard<std::mutex> lk(g_coopGuardMtx);
+        for (auto it = g_frozenPlayers.begin(); it != g_frozenPlayers.end(); ) {
+            uintptr_t ps = it->first;
+            if (!ue5::IsLiveUObject(ps)) { it = g_frozenPlayers.erase(it); continue; }
+            uintptr_t pawn = ue5::SafeRead<uintptr_t>(ps + ds::kPSPawnPrivate);
+            if (ue5::IsLiveUObject(pawn)) {
+                ue5::Vec3 cur{};
+                if (ue5::GetActorLocation(pawn, cur) && (cur - it->second.anchorPos).Length() > 15.0) {
+                    ue5::Rotator zrot{ 0.0, 0.0, 0.0 };
+                    ue5::TeleportActorNative(pawn, it->second.anchorPos, zrot, true);
+                }
+                uintptr_t mv = ue5::SafeRead<uintptr_t>(pawn + ds::kCharMovement);
+                if (ue5::IsLiveUObject(mv) && ue5::CanRead(mv, ds::kMoveMaxWalkSpeed + 4)) {
+                    ue5::SafeWrite<float>(mv + ds::kMoveMaxWalkSpeed, 0.f);
+                }
+            }
+            ++it;
+        }
+    }
+
+    // 4) Host Anti-Fly & Abnormal Speed Guard for Remote Clients
+    if (C.hostAntiFly) {
+        std::lock_guard<std::mutex> lk(g_coopGuardMtx);
+        for (const auto& p : ws.players) {
+            if (p.isLocal || !p.ps || !p.pawn || !ue5::IsLiveUObject(p.pawn)) continue;
+            if (g_frozenPlayers.find(p.ps) != g_frozenPlayers.end()) continue;
+            uintptr_t mv = ue5::SafeRead<uintptr_t>(p.pawn + ds::kCharMovement);
+            if (!ue5::IsLiveUObject(mv) || !ue5::CanRead(mv, ds::kMoveMode + 4)) continue;
+            uint8_t mode = ue5::SafeRead<uint8_t>(mv + ds::kMoveMode);
+            ue5::Vec3 vel = ue5::SafeRead<ue5::Vec3>(mv + ds::kMoveVelocity);
+            double horizSpd = std::sqrt(vel.x * vel.x + vel.y * vel.y);
+            ue5::Vec3 curPos{};
+            if (!ue5::GetActorLocation(p.pawn, curPos)) continue;
+
+            if (mode == 5 || (std::isfinite(horizSpd) && horizSpd > 2200.0)) {
+                ue5::SetMovementModeNative(mv, 1, 0); // Force back to MOVE_Walking
+                auto sit = g_safeGroundPos.find(p.ps);
+                if (sit != g_safeGroundPos.end()) {
+                    ue5::Rotator zrot{ 0.0, 0.0, 0.0 };
+                    ue5::TeleportActorNative(p.pawn, sit->second, zrot, true);
+                }
+                g_antiFlyBlockedCnt.fetch_add(1, std::memory_order_relaxed);
+            } else if (mode == 1 && std::isfinite(horizSpd) && horizSpd < 1500.0) {
+                g_safeGroundPos[p.ps] = curPos;
+            }
+        }
+    }
+
+    // 5) Host Anti-Crash Entity Cap (throttled ~350ms, culls excess farthest standard enemies above hostMaxEnemies)
+    static ULONGLONG s_lastAntiCrash = 0;
+    if (C.hostAntiCrash && ue5::g_base && now - s_lastAntiCrash >= 350) {
+        s_lastAntiCrash = now;
+        int cap = std::max(40, std::min(250, C.hostMaxEnemies));
+        std::vector<std::pair<float, uintptr_t>> stdEnemies;
+        {
+            std::lock_guard<std::mutex> lk(g_snapMtx);
+            for (const auto& e : g_enemySnap) {
+                if (!e.isBoss) stdEnemies.push_back({ e.distM, e.actor });
+            }
+        }
+        if ((int)stdEnemies.size() > cap) {
+            std::sort(stdEnemies.begin(), stdEnemies.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            using ForcedDeathFn = void(__fastcall*)(void*, void*);
+            auto killFn = (ForcedDeathFn)(ue5::g_base + ds::kRvaZEnemyForcedDeath);
+            int excess = std::min(24, (int)stdEnemies.size() - cap);
+            int culled = 0;
+            for (int i = 0; i < excess; ++i) {
+                uintptr_t e = stdEnemies[i].second;
+                if (!ue5::IsLiveUObject(e)) continue;
+                if (ue5::SafeRead<uint8_t>(e + ds::kEnemyLifeState) == 0) {
+                    killFn((void*)e, nullptr);
+                    ++culled;
+                }
+            }
+            if (culled > 0) g_antiCrashCulledCnt.fetch_add(culled, std::memory_order_relaxed);
+        }
+    }
+}
+
 inline std::atomic<bool> g_mtJobsBusy{false};
 
 // ---- Execute queued Main-Thread Jobs ----
@@ -814,11 +1633,246 @@ inline void ProcessMtJobs(const WorldSnap& ws) {
                     ShowToast(T(L"补给召唤失败（需在对局中且为房主）", L"補給召喚失敗（需在對局中且為房主）", L"Supply Drop failed (Host/In-match)"));
                 }
                 break;
+            case JOB_TP_TO_POS:
+                if (TeleportLocalPlayerMT(ws, job.argVec)) {
+                    ShowToast(T(L"已传送至目标位置", L"已傳送至目標位置", L"Teleported to destination"));
+                }
+                break;
+            case JOB_TP_NEAREST_SPOT:
+                if (TeleportNearestSpotMT(ws, job.argI)) {
+                    ShowToast(T(L"已传送至最近目标点位", L"已傳送至最近目標點位", L"Teleported to nearest spot"));
+                } else {
+                    ShowToast(T(L"当前场景未检测到该类点位", L"目前場景未偵測到該類點位", L"No matching spot found in scene"));
+                }
+                break;
+            case JOB_BLINK_CROSSHAIR:
+                if (BlinkCrosshairMT(ws)) {
+                    ShowToast(T(L"已闪现至准星位置", L"已閃現至準星位置", L"Blinked to crosshair"), 1400);
+                }
+                break;
+            case JOB_SAVE_BOOKMARK: {
+                int slot = std::max(0, std::min(3, job.argI));
+                ue5::Vec3 pPos{};
+                if (ws.localChar && ue5::GetActorLocation(ws.localChar, pPos)) {
+                    ue5::Rotator rot{};
+                    if (ws.localPC && ue5::CanRead(ws.localPC, ds::kPCControlRot + 24))
+                        rot = ue5::SafeRead<ue5::Rotator>(ws.localPC + ds::kPCControlRot);
+                    std::lock_guard<std::mutex> lk(g_bmMtx);
+                    g_bookmarks[slot] = { true, pPos, rot };
+                    g_activeBookmark = slot;
+                    ShowToast(T(L"坐标书签已保存", L"座標書籤已儲存", L"Bookmark saved"));
+                }
+                break;
+            }
+            case JOB_TP_BOOKMARK: {
+                int slot = std::max(0, std::min(3, job.argI));
+                TeleportBookmark bm{};
+                { std::lock_guard<std::mutex> lk(g_bmMtx); bm = g_bookmarks[slot]; }
+                if (bm.valid && TeleportLocalPlayerMT(ws, bm.pos, &bm.rot)) {
+                    ShowToast(T(L"已传送回保存的书签点", L"已傳送回儲存的書籤點", L"Teleported to bookmark"));
+                } else {
+                    ShowToast(T(L"该书签位为空", L"該書籤位為空", L"Bookmark slot is empty"));
+                }
+                break;
+            }
+            case JOB_COOP_REVIVE_PLAYER:
+                if (RevivePlayerMT(job.argPtr)) {
+                    ShowToast(T(L"已远程满血复活该队友", L"已遠端滿血復活該隊友", L"Teammate revived & healed"));
+                }
+                break;
+            case JOB_COOP_GIVE_POINTS:
+                if (job.argPtr && ue5::IsLiveUObject(job.argPtr)) {
+                    int32_t cur = ue5::SafeRead<int32_t>(job.argPtr + ds::kPSPoints);
+                    ue5::SafeWrite<int32_t>(job.argPtr + ds::kPSPoints, cur + job.argI);
+                    ShowToast(T(L"已向该队友赠送点数", L"已向該隊友贈送點數", L"Points granted to teammate"));
+                }
+                break;
+            case JOB_COOP_TP_TO_PLAYER:
+                if (job.argPtr && ue5::IsLiveUObject(job.argPtr)) {
+                    uintptr_t pawn = ue5::SafeRead<uintptr_t>(job.argPtr + ds::kPSPawnPrivate);
+                    ue5::Vec3 tpos{};
+                    if (ue5::IsLiveUObject(pawn) && ue5::GetActorLocation(pawn, tpos)) {
+                        TeleportLocalPlayerMT(ws, { tpos.x + 80.0, tpos.y, tpos.z + 40.0 });
+                        ShowToast(T(L"已传送至该队友身边", L"已傳送至該隊友身邊", L"Teleported to teammate"));
+                    }
+                }
+                break;
+            case JOB_COOP_PULL_PLAYER:
+                if (job.argPtr && ue5::IsLiveUObject(job.argPtr)) {
+                    uintptr_t pawn = ue5::SafeRead<uintptr_t>(job.argPtr + ds::kPSPawnPrivate);
+                    ue5::Vec3 dst{};
+                    if (ue5::IsLiveUObject(pawn) && ComputeFrontSpawnPos(ws, 160.0, 20.0, dst)) {
+                        ue5::Rotator zrot{ 0.0, 0.0, 0.0 };
+                        ue5::TeleportActorNative(pawn, dst, zrot, true);
+                        ShowToast(T(L"已将该队友拉至前方", L"已將該隊友拉至前方", L"Pulled teammate to you"));
+                    }
+                }
+                break;
+            case JOB_COOP_REFILL_PLAYER:
+                if (RefillPlayerArsenalMT(job.argPtr, 0)) {
+                    ShowToast(T(L"已为该队友补满弹药与手雷", L"已為該隊友補滿彈藥與手雷", L"Teammate ammo & grenades refilled"));
+                }
+                break;
+            case JOB_COOP_TOGGLE_FREEZE: {
+                int res = ToggleFreezePlayerMT(ws, job.argPtr);
+                if (res == 1)      ShowToast(T(L"已冻结该玩家行动", L"已凍結該玩家行動", L"Player frozen"));
+                else if (res == 0) ShowToast(T(L"已解冻该玩家", L"已解凍該玩家", L"Player unfrozen"));
+                else               ShowToast(T(L"无法冻结自己或非房主状态", L"無法凍結自己或非房主狀態", L"Cannot freeze self / requires Host"));
+                break;
+            }
+            case JOB_COOP_UNFREEZE_ALL:
+                UnfreezeAllPlayersMT();
+                ShowToast(T(L"已解冻全部玩家", L"已解凍全部玩家", L"All players unfrozen"));
+                break;
+            case JOB_COOP_KICK_PLAYER:
+                if (KickPlayerMT(ws, job.argPtr)) {
+                    ShowToast(T(L"已将该客机踢出房间", L"已將該客機踢出房間", L"Player kicked from lobby"));
+                } else {
+                    ShowToast(T(L"踢出失败（仅房主可踢远程客机）", L"踢出失敗（僅房主可踢遠端客機）", L"Kick failed (Host & remote client only)"));
+                }
+                break;
+            case JOB_COOP_REVIVE_ALL: {
+                int cnt = 0;
+                for (const auto& p : ws.players) { if (RevivePlayerMT(p.ps)) ++cnt; }
+                ShowToast(cnt > 0 ? T(L"全队已满血复活", L"全隊已滿血復活", L"All squad members revived & healed")
+                                  : T(L"当前无活跃玩家", L"目前無活躍玩家", L"No active players"));
+                break;
+            }
+            case JOB_COOP_REFILL_ALL: {
+                int cnt = 0;
+                for (const auto& p : ws.players) { if (RefillPlayerArsenalMT(p.ps, p.pawn)) ++cnt; }
+                ShowToast(cnt > 0 ? T(L"全队弹药与手雷已补满", L"全隊彈藥與手雷已補滿", L"Squad ammo & grenades refilled")
+                                  : T(L"当前无活跃玩家", L"目前無活躍玩家", L"No active players"));
+                break;
+            }
+            case JOB_COOP_POINTS_ALL: {
+                int cnt = 0;
+                for (const auto& p : ws.players) {
+                    if (!p.ps || !ue5::IsLiveUObject(p.ps)) continue;
+                    int32_t cur = ue5::SafeRead<int32_t>(p.ps + ds::kPSPoints);
+                    ue5::SafeWrite<int32_t>(p.ps + ds::kPSPoints, cur + job.argI);
+                    ++cnt;
+                }
+                ShowToast(cnt > 0 ? T(L"已向全队赠送点数", L"已向全隊贈送點數", L"Points granted to all players")
+                                  : T(L"当前无活跃玩家", L"目前無活躍玩家", L"No active players"));
+                break;
+            }
+            case JOB_COOP_GIVE_WEAPON_ONE: {
+                uintptr_t def = 0;
+                {
+                    std::lock_guard<std::mutex> lk(g_snapMtx);
+                    if (job.argI >= 0 && job.argI < (int)g_armoryDefs.size()) def = g_armoryDefs[job.argI].asset;
+                }
+                if (GiveWeaponToPlayerMT(job.argPtr, def)) {
+                    ShowToast(T(L"已向该队友发放选定枪械", L"已向該隊友發放選定槍械", L"Weapon granted to teammate"));
+                } else {
+                    ShowToast(T(L"发放失败（需房主权限且队友已进场）", L"發放失敗（需房主權限且隊友已進場）", L"Weapon grant failed (Host / active pawn)"));
+                }
+                break;
+            }
+            case JOB_COOP_GIVE_WEAPON_ALL: {
+                uintptr_t def = 0;
+                {
+                    std::lock_guard<std::mutex> lk(g_snapMtx);
+                    if (job.argI >= 0 && job.argI < (int)g_armoryDefs.size()) def = g_armoryDefs[job.argI].asset;
+                }
+                int cnt = 0;
+                if (def) {
+                    for (const auto& p : ws.players) {
+                        if (GiveWeaponToPlayerMT(p.ps, def)) ++cnt;
+                    }
+                }
+                ShowToast(cnt > 0 ? T(L"已向全队发放选定枪械", L"已向全隊發放選定槍械", L"Weapon granted to entire squad")
+                                  : T(L"发放失败（需房主权限）", L"發放失敗（需房主權限）", L"Squad weapon grant failed (Host only)"));
+                break;
+            }
+            case JOB_COOP_GIVE_UPGRADE_ONE: {
+                uintptr_t meta = FindPlayerMetaMT(ws, job.argPtr);
+                if (meta && ApplyFieldUpgradeMT(meta, (uint8_t)job.argI)) {
+                    ShowToast(T(L"已为该队友发放选定战地升级", L"已為該隊友發放選定戰地升級", L"Field Upgrade granted to teammate"));
+                } else {
+                    ShowToast(T(L"战地升级发放失败（未找到队友组件）", L"戰地升級發放失敗（未找到隊友組件）", L"Upgrade grant failed (meta not found)"));
+                }
+                break;
+            }
+            case JOB_COOP_GIVE_UPGRADE_ALL: {
+                int cnt = 0;
+                for (const auto& p : ws.players) {
+                    uintptr_t meta = FindPlayerMetaMT(ws, p.ps);
+                    if (meta && ApplyFieldUpgradeMT(meta, (uint8_t)job.argI)) ++cnt;
+                }
+                ShowToast(cnt > 0 ? T(L"已为全队发放选定战地升级", L"已為全隊發放選定戰地升級", L"Field Upgrade granted to entire squad")
+                                  : T(L"战地升级发放失败（需房主权限）", L"戰地升級發放失敗（需房主權限）", L"Squad upgrade grant failed"));
+                break;
+            }
+            case JOB_TP_PLAYERS_HERE: {
+                ue5::Vec3 baseDst{};
+                if (ComputeFrontSpawnPos(ws, 180.0, 20.0, baseDst)) {
+                    int pulled = 0;
+                    ue5::Rotator zrot{ 0.0, 0.0, 0.0 };
+                    for (const auto& p : ws.players) {
+                        if (p.isLocal || !p.pawn || !ue5::IsLiveUObject(p.pawn)) continue;
+                        double ang = (double)pulled * 1.5707963;
+                        ue5::Vec3 dst{ baseDst.x + std::cos(ang) * 90.0, baseDst.y + std::sin(ang) * 90.0, baseDst.z };
+                        if (ue5::TeleportActorNative(p.pawn, dst, zrot, true)) ++pulled;
+                    }
+                    ShowToast(pulled > 0 ? T(L"已将全部队友拉至身边", L"已將全部隊友拉至身邊", L"Pulled all teammates here")
+                                         : T(L"当前无可拉取的队友", L"目前無可拉取的隊友", L"No remote teammates found"));
+                }
+                break;
+            }
+            case JOB_GIVE_UPGRADE_MULTI: {
+                uint8_t uid = (uint8_t)(job.argI & 0xFF);
+                int cnt = std::max(1, std::min(20, (job.argI >> 8) & 0xFF));
+                int applied = 0;
+                for (int k = 0; k < cnt; ++k) {
+                    if (ApplyFieldUpgradeMT(ws.localMeta, uid)) ++applied;
+                }
+                if (applied > 0) {
+                    wchar_t tb[64];
+                    swprintf(tb, 64, T(L"战地升级已叠加 +%d 层", L"戰地升級已疊加 +%d 層", L"Granted +%d upgrade stacks"), applied);
+                    ShowToast(tb);
+                }
+                break;
+            }
+            case JOB_RESET_UPGRADES:
+                if (ResetFieldUpgradesMT(ws.localMeta)) {
+                    ShowToast(T(L"已清空全部局内战地升级（保留职业被动）", L"已清空全部局內戰地升級（保留職業被動）", L"All field upgrades cleared"));
+                }
+                break;
+            case JOB_GUNSMITH_SET_MARK:
+                if (GunsmithSetMarkMT(ws, job.argI)) {
+                    ShowToast(job.argI == 0
+                        ? T(L"当前武器枪匠 Mark 等级 +1", L"目前武器槍匠 Mark 等級 +1", L"Active weapon Mark +1")
+                        : (job.argI == 1
+                            ? T(L"当前武器已满级强化 (Mark V)", L"目前武器已滿級強化 (Mark V)", L"Active weapon upgraded to Mark V")
+                            : T(L"全部随身武器已满级强化 (Mark V)", L"全部隨身武器已滿級強化 (Mark V)", L"All carried weapons upgraded to Mark V")));
+                } else {
+                    ShowToast(T(L"枪匠强化失败（请先装备武器）", L"槍匠強化失敗（請先裝備武器）", L"Gunsmith upgrade failed (equip a weapon first)"));
+                }
+                break;
+            case JOB_GUNSMITH_OPEN_UI:
+                if (GunsmithOpenRemoteMT(ws)) {
+                    ShowToast(T(L"已远程呼出枪匠工作台", L"已遠端呼出槍匠工作台", L"Opened Gunsmith Bench UI"));
+                } else {
+                    ShowToast(T(L"未找到枪匠组件（请在对局内使用）", L"未找到槍匠組件（請在對局內使用）", L"Gunsmith component not ready"));
+                }
+                break;
+            case JOB_WEAPON_SELECT_SLOT:
+                if (ws.localChar && ue5::IsLiveUObject(ws.localChar)) {
+                    uintptr_t wc = ue5::SafeRead<uintptr_t>(ws.localChar + ds::kCharWeaponComp);
+                    if (wc && ue5::WeaponSelectSlotNative(wc, (uint8_t)job.argI)) {
+                        ShowToast(T(L"已切换至指定武器槽位", L"已切換至指定武器槽位", L"Switched weapon slot"), 1200);
+                    }
+                }
+                break;
             case JOB_RESTORE_ALL:
                 ApplyWeaponTuningMT(ws.localChar, true);
                 ApplyEnemyTuningMT(true);
                 ApplyPlayerAndMoveMT(ws, 0.f, true);
                 ApplySkillAndGrenadeMT(ws, true);
+                ApplyTimeDilationMT(ws.world, true);
+                ApplyCoopAndHostGuardMT(ws, true);
                 g_unloadRestoreDone.store(true);
                 break;
             default: break;
@@ -894,14 +1948,24 @@ inline bool IsLocalPlayerStatePtr(void* ps) {
     return false;
 }
 
+inline bool ShouldProtectPlayerState(void* ps) {
+    if (!ps) return false;
+    if (C.godMode && IsLocalPlayerStatePtr(ps)) return true;
+    if (C.coopAllGod && ue5::CanRead((uintptr_t)ps, ds::kActorRole + 1) &&
+        ue5::SafeRead<uint8_t>((uintptr_t)ps + ds::kActorRole) == 3) {
+        return true;
+    }
+    return false;
+}
+
 inline thread_local bool t_inPSApplyDmg = false;
 
-// ---- ZPlayerState::ApplyDamage Hook (0x53D8330, stealLen=9) — Bulletproof God Mode ----
+// ---- ZPlayerState::ApplyDamage Hook (0x54C5430, stealLen=9) — Bulletproof Local & All-Squad God Mode ----
 inline ue5::InlineHook g_psApplyDamageHook;
 using PSApplyDamageFn = void(__fastcall*)(void* self, float dmg01, void* a3, void* a4, void* a5, uint64_t a6);
 
 inline void __fastcall HookPSApplyDamage(void* self, float dmg01, void* a3, void* a4, void* a5, uint64_t a6) {
-    if (IsLocalPlayerStatePtr(self) && dmg01 > 0.f && C.godMode) return;
+    if (dmg01 > 0.f && ShouldProtectPlayerState(self)) return;
     bool prev = t_inPSApplyDmg;
     t_inPSApplyDmg = true;
     ((PSApplyDamageFn)g_psApplyDamageHook.tramp)(self, dmg01, a3, a4, a5, a6);
@@ -914,12 +1978,12 @@ inline bool InstallPSApplyDamageHook() {
     return ue5::InstallInlineHook(g_psApplyDamageHook, ue5::g_base + ds::kRvaZPSApplyDamage, (void*)&HookPSApplyDamage, 9, kPro, sizeof(kPro));
 }
 
-// ---- ZPlayerState::SetHealth01 Hook (0x53DB870, stealLen=10) — Blocks ALL 15 direct Boss/Hazard HP drops in God Mode! ----
+// ---- ZPlayerState::SetHealth01 Hook (0x54C7890, stealLen=10) — Blocks ALL direct Boss/Hazard HP drops for Local & Squad! ----
 inline ue5::InlineHook g_psSetHealth01Hook;
 using PSSetHealth01Fn = void(__fastcall*)(void* self, float newHp01);
 
 inline void __fastcall HookPSSetHealth01(void* self, float newHp01) {
-    if (!t_inPSApplyDmg && C.godMode && IsLocalPlayerStatePtr(self)) {
+    if (!t_inPSApplyDmg && ShouldProtectPlayerState(self)) {
         float curHp01 = ue5::SafeRead<float>((uintptr_t)self + ds::kPSHealth01);
         if (newHp01 < curHp01) newHp01 = std::max(curHp01, 1.f);
     }
@@ -1034,6 +2098,8 @@ inline void __fastcall HookPCTickActor(void* self, float dt, int32_t tickType, v
             ApplyEnemyTuningMT(true);
             ApplyPlayerAndMoveMT(ws, dt, true);
             ApplySkillAndGrenadeMT(ws, true);
+            ApplyTimeDilationMT(ws.world, true);
+            ApplyCoopAndHostGuardMT(ws, true);
             g_unloadRestoreDone.store(true);
             return;
         }
@@ -1078,6 +2144,8 @@ inline void __fastcall HookZCharTick(void* self, float dt) {
         ApplyEnemyTuningMT(true);
         ApplyPlayerAndMoveMT(ws, dt, true);
         ApplySkillAndGrenadeMT(ws, true);
+        ApplyTimeDilationMT(ws.world, true);
+        ApplyCoopAndHostGuardMT(ws, true);
         g_unloadRestoreDone.store(true);
         return;
     }
@@ -1087,16 +2155,33 @@ inline void __fastcall HookZCharTick(void* self, float dt) {
     ApplyWeaponTuningMT(ws.localChar, false);
     ApplyPlayerAndMoveMT(ws, dt, false);
     ApplySkillAndGrenadeMT(ws, false);
+    ApplyTimeDilationMT(ws.world, false);
+    ApplyCoopAndHostGuardMT(ws, false);
 
-    // Throttle enemy tuning, boss bounds refresh, projection calibration, and auto-clear
+    // Throttle enemy tuning, visibility LOS, vacuum, supply magnet, boss bounds refresh, projection calibration, and auto-clear
     static ULONGLONG s_lastEnemyTune = 0;
     static ULONGLONG s_lastAutoClear = 0;
     static ULONGLONG s_lastCalib = 0;
+    static ULONGLONG s_lastVis = 0;
+    static ULONGLONG s_lastVacuum = 0;
+    static ULONGLONG s_lastMagnet = 0;
     ULONGLONG now = GetTickCount64();
     if (now - s_lastCalib >= 300) {
         s_lastCalib = now;
         if (ws.localPC && g_bw > 0 && g_bh > 0) CalibrateProjectionMT(ws.localPC, g_bw, g_bh);
         RefreshBossBoundsMT();
+    }
+    if (now - s_lastVis >= 65) {
+        s_lastVis = now;
+        if (ws.localPC) RefreshVisibilityMT(ws.localPC);
+    }
+    if (C.vacuumEnemies && now - s_lastVacuum >= 50) {
+        s_lastVacuum = now;
+        ApplyVacuumEnemiesMT(ws);
+    }
+    if (C.supplyMagnet && now - s_lastMagnet >= 120) {
+        s_lastMagnet = now;
+        ApplySupplyMagnetMT(ws);
     }
     if (now - s_lastEnemyTune >= 120) {
         s_lastEnemyTune = now;

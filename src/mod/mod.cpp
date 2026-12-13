@@ -134,7 +134,7 @@ static void DrawMenu(Graphics& g, int w, int h) {
         liveEnemyCnt = (int)g_enemySnap.size();
     }
     wchar_t vbuf[64];
-    swprintf(vbuf, 64, T(L"v1.5.5 UE5  |  目标 %d", L"v1.5.5 UE5  |  目標 %d", L"v1.5.5 UE5  |  Targets %d"), liveEnemyCnt);
+    swprintf(vbuf, 64, T(L"v1.8.0 UE5  |  目标 %d", L"v1.8.0 UE5  |  目標 %d", L"v1.8.0 UE5  |  Targets %d"), liveEnemyCnt);
     Text(g, vbuf, RectF(x + mw - 256, y + 6, 232, 50), TextC(), g_fontSB, false, true);
 
     // Header drag trigger (explicitly excluding language capsule)
@@ -150,40 +150,44 @@ static void DrawMenu(Graphics& g, int w, int h) {
 
     // ---- 2-Level Navigation (6 Left Categories + Top Horizontal Sub-Tabs) ----
     struct SubDef { const wchar_t* sc; const wchar_t* tc; const wchar_t* en; int pageId; };
-    struct CatDef { const wchar_t* sc; const wchar_t* tc; const wchar_t* en; int subCnt; SubDef subs[5]; };
+    struct CatDef { const wchar_t* sc; const wchar_t* tc; const wchar_t* en; int subCnt; SubDef subs[6]; };
     static const CatDef kNav[6] = {
-        { L"透视战斗", L"透視戰鬥", L"Combat", 5, {
-            { L"敌人 ESP", L"敵人 ESP", L"Enemy ESP",  PAGE_ESP_ENEMY  },
-            { L"枪械 ESP", L"槍械 ESP", L"Weapon ESP", PAGE_ESP_WEAPON },
-            { L"道具 ESP", L"道具 ESP", L"Prop ESP",   PAGE_ESP_PROP   },
-            { L"自瞄",     L"自瞄",     L"Aimbot",     PAGE_AIM        },
-            { L"子弹追踪", L"子彈追蹤", L"Bullet Trk", PAGE_BT         }
+        { L"透视战斗", L"透視戰鬥", L"Combat", 6, {
+            { L"敌人 ESP", L"敵人 ESP", L"Enemy ESP",   PAGE_ESP_ENEMY  },
+            { L"枪械 ESP", L"槍械 ESP", L"Weapon ESP",  PAGE_ESP_WEAPON },
+            { L"道具 ESP", L"道具 ESP", L"Prop ESP",    PAGE_ESP_PROP   },
+            { L"战术 HUD", L"戰術 HUD", L"Tactical HUD",PAGE_TACTICAL   },
+            { L"自瞄",     L"自瞄",     L"Aimbot",      PAGE_AIM        },
+            { L"子弹追踪", L"子彈追蹤", L"Bullet Trk",  PAGE_BT         }
         }},
-        { L"武器装备", L"武器裝備", L"Loadout", 3, {
-            { L"武器调校", L"武器調校", L"Weapon",         PAGE_WEAPON   },
-            { L"战地升级", L"戰地升級", L"Field Upgrades", PAGE_UPGRADES },
-            { L"枪械库",   L"槍械庫",   L"Armory",         PAGE_ARMORY   },
+        { L"武器装备", L"武器裝備", L"Loadout", 4, {
+            { L"武器调校", L"武器調校", L"Weapon",         PAGE_WEAPON      },
+            { L"深度改装", L"深度改裝", L"Weapon Mods",    PAGE_WEAPON_MODS },
+            { L"战地升级", L"戰地升級", L"Field Upgrades", PAGE_UPGRADES    },
+            { L"枪械库",   L"槍械庫",   L"Armory",         PAGE_ARMORY      },
             { L"", L"", L"", -1 }, { L"", L"", L"", -1 }
         }},
         { L"敌人管理", L"敵人管理", L"Enemies", 2, {
             { L"敌人属性", L"敵人屬性", L"Attributes", PAGE_ENEMY_ATTR },
             { L"敌人召唤", L"敵人召喚", L"Spawner",    PAGE_ENEMY_SUMM },
+            { L"", L"", L"", -1 }, { L"", L"", L"", -1 }, { L"", L"", L"", -1 }, { L"", L"", L"", -1 }
+        }},
+        { L"玩家状态", L"玩家狀態", L"Player", 3, {
+            { L"状态与行动", L"狀態與行動", L"Status & World", PAGE_PLAYER   },
+            { L"移动控制",   L"移動控制",   L"Movement",       PAGE_MOVE     },
+            { L"传送与书签", L"傳送與書籤", L"Teleport",       PAGE_TELEPORT },
             { L"", L"", L"", -1 }, { L"", L"", L"", -1 }, { L"", L"", L"", -1 }
         }},
-        { L"玩家状态", L"玩家狀態", L"Player", 2, {
-            { L"状态与行动", L"狀態與行動", L"Status & World", PAGE_PLAYER },
-            { L"移动控制",   L"移動控制",   L"Movement",       PAGE_MOVE   },
-            { L"", L"", L"", -1 }, { L"", L"", L"", -1 }, { L"", L"", L"", -1 }
-        }},
-        { L"联机整活", L"連線整活", L"Co-op", 2, {
-            { L"玩家列表", L"玩家列表", L"Players",      PAGE_COOP_LIST },
-            { L"第三视角", L"第三視角", L"Third Person", PAGE_COOP_FUN  },
+        { L"联机整活", L"連線整活", L"Co-op", 3, {
+            { L"玩家列表", L"玩家列表", L"Players",      PAGE_COOP_LIST  },
+            { L"房主守护", L"房主守護", L"Host Guard",   PAGE_COOP_GUARD },
+            { L"第三视角", L"第三視角", L"Third Person", PAGE_COOP_FUN   },
             { L"", L"", L"", -1 }, { L"", L"", L"", -1 }, { L"", L"", L"", -1 }
         }},
         { L"配置颜色", L"設定顏色", L"Config", 2, {
             { L"配置管理", L"設定管理", L"Config",     PAGE_CONFIG },
             { L"ESP 颜色", L"ESP 顏色", L"ESP Colors", PAGE_COLORS },
-            { L"", L"", L"", -1 }, { L"", L"", L"", -1 }, { L"", L"", L"", -1 }
+            { L"", L"", L"", -1 }, { L"", L"", L"", -1 }, { L"", L"", L"", -1 }, { L"", L"", L"", -1 }
         }}
     };
 
@@ -214,7 +218,9 @@ static void DrawMenu(Graphics& g, int w, int h) {
         if (Clicked(sx + 10.f, iy, sw - 20.f, 44.f)) {
             g_mainCat = i;
             g_tab = kNav[g_mainCat].subs[g_catSub[g_mainCat]].pageId;
-            g_sel = -1; g_bindAimKey = g_bindBtKey = g_bindRefillKey = g_bindTpKey = false;
+            g_sel = -1;
+            g_bindAimKey = g_bindBtKey = g_bindRefillKey = g_bindTpKey = false;
+            g_bindBlinkKey = g_bindVacuumKey = g_bindTimeScaleKey = g_bindBookmarkKey = false;
             g_colorDragMode = 0; CancelNumericEdit();
         }
     }
@@ -303,9 +309,10 @@ static void RenderFrame() {
     if (localPC) cam = ReadCameraLive(localPC, w, h);
     if (!cam.valid) g_cam.Read(cam);
 
-    // Render all 3 mutually independent ESP layers (each gated strictly by its own master toggle!)
+    // Render all 4 mutually independent ESP layers (each gated strictly by its own master toggle!)
     DrawPropESP(g, w, h, cam);
     DrawWeaponESP(g, w, h, cam);
+    DrawTeammateESP(g, w, h, cam);
     DrawEnemyESP(g, w, h, cam);
 
     g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -458,22 +465,37 @@ static DWORD WINAPI WorkerThread(LPVOID) {
         g_hotkeyPrev[VK_INSERT] = kIns;
 
         // Global custom hotkeys (work even when menu is closed!)
-        if (C.refillKey > 0 && C.refillKey < 255 && !g_bindRefillKey && !g_bindTpKey && !g_bindAimKey && !g_bindBtKey && !g_editFloatPtr) {
-            SHORT sr = GetAsyncKeyState(C.refillKey); int kr = (sr & 0x8000) != 0;
-            if ((kr && !g_hotkeyPrev[C.refillKey]) || ((sr & 1) && !kr && !g_hotkeyPrev[C.refillKey])) QueueJob(JOB_REFILL_AMMO);
-            g_hotkeyPrev[C.refillKey] = kr;
+        bool anyBind = g_bindRefillKey || g_bindTpKey || g_bindAimKey || g_bindBtKey ||
+                       g_bindBlinkKey || g_bindVacuumKey || g_bindTimeScaleKey || g_bindBookmarkKey || (g_editFloatPtr != nullptr);
+        auto checkGlobalKey = [&](int vk) -> bool {
+            if (vk <= 0 || vk >= 255 || anyBind) return false;
+            SHORT s = GetAsyncKeyState(vk); int k = (s & 0x8000) != 0;
+            bool fired = (k && !g_hotkeyPrev[vk]) || ((s & 1) && !k && !g_hotkeyPrev[vk]);
+            g_hotkeyPrev[vk] = k;
+            return fired;
+        };
+        if (checkGlobalKey(C.refillKey))    QueueJob(JOB_REFILL_AMMO);
+        if (checkGlobalKey(C.tpKey))        C.thirdPerson = !C.thirdPerson;
+        if (checkGlobalKey(C.blinkKey))     QueueJob(JOB_BLINK_CROSSHAIR);
+        if (checkGlobalKey(C.vacuumKey)) {
+            C.vacuumEnemies = !C.vacuumEnemies;
+            ShowToast(C.vacuumEnemies ? T(L"吸怪聚怪：已开启", L"吸怪聚怪：已開啟", L"Enemy Vacuum: ON")
+                                      : T(L"吸怪聚怪：已关闭", L"吸怪聚怪：已關閉", L"Enemy Vacuum: OFF"), 1500);
         }
-        if (C.tpKey > 0 && C.tpKey < 255 && !g_bindTpKey && !g_bindRefillKey && !g_bindAimKey && !g_bindBtKey && !g_editFloatPtr) {
-            SHORT st = GetAsyncKeyState(C.tpKey); int kt = (st & 0x8000) != 0;
-            if ((kt && !g_hotkeyPrev[C.tpKey]) || ((st & 1) && !kt && !g_hotkeyPrev[C.tpKey])) C.thirdPerson = !C.thirdPerson;
-            g_hotkeyPrev[C.tpKey] = kt;
+        if (checkGlobalKey(C.timeScaleKey)) {
+            C.timeScaleOn = !C.timeScaleOn;
+            ShowToast(C.timeScaleOn ? T(L"世界时间缩放：已开启", L"世界時間縮放：已開啟", L"Time Scale: ON")
+                                    : T(L"世界时间缩放：已关闭", L"世界時間縮放：已關閉", L"Time Scale: OFF"), 1500);
         }
+        if (checkGlobalKey(C.bookmarkKey))  QueueJob(JOB_TP_BOOKMARK, g_activeBookmark);
 
         bool forceRender = false;
         if (g_menuOpen) {
             if ((g_colorDragMode != 0 || g_menuDragging) && g_mdown) forceRender = true;
             // Keybind capture
-            if ((g_bindAimKey || g_bindBtKey || g_bindRefillKey || g_bindTpKey) && !g_mdown) {
+            bool waitingBind = g_bindAimKey || g_bindBtKey || g_bindRefillKey || g_bindTpKey ||
+                               g_bindBlinkKey || g_bindVacuumKey || g_bindTimeScaleKey || g_bindBookmarkKey;
+            if (waitingBind && !g_mdown) {
                 for (int vk = 2; vk < 254; ++vk) {
                     if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_LWIN || vk == VK_RWIN) continue;
                     if (GetAsyncKeyState(vk) & 0x8000) {
@@ -481,10 +503,15 @@ static DWORD WINAPI WorkerThread(LPVOID) {
                             int assign = (vk == VK_DELETE || vk == VK_BACK) ? 0 : vk;
                             if (g_bindAimKey && assign) C.aimKey = assign;
                             if (g_bindBtKey  && assign) C.btKey  = assign;
-                            if (g_bindRefillKey) C.refillKey = assign;
-                            if (g_bindTpKey)     C.tpKey     = assign;
+                            if (g_bindRefillKey)    C.refillKey    = assign;
+                            if (g_bindTpKey)        C.tpKey        = assign;
+                            if (g_bindBlinkKey)     C.blinkKey     = assign;
+                            if (g_bindVacuumKey)    C.vacuumKey    = assign;
+                            if (g_bindTimeScaleKey) C.timeScaleKey = assign;
+                            if (g_bindBookmarkKey)  C.bookmarkKey  = assign;
                         }
                         g_bindAimKey = g_bindBtKey = g_bindRefillKey = g_bindTpKey = false;
+                        g_bindBlinkKey = g_bindVacuumKey = g_bindTimeScaleKey = g_bindBookmarkKey = false;
                         g_hotkeyPrev[vk] = 1;
                         forceRender = true;
                         break;
@@ -560,9 +587,13 @@ static DWORD WINAPI WorkerThread(LPVOID) {
 
     // ---- Ordered Safe Unload Sequence ----
     // 1) Disable all active toggles & wait for Game Thread restoration
-    C.espEnemy = C.espWeapon = C.espProp = C.aimEnabled = C.btEnabled = false;
-    C.godMode = C.skillNoCooldown = C.infGrenades = C.infMag = C.infReserve = C.noRecoil = C.noSpread = false;
-    C.freezeEnemies = C.oneHitKill = C.flyMode = C.noclipMode = C.thirdPerson = C.infPoints = false;
+    C.espEnemy = C.espWeapon = C.espProp = C.espOffscreen = C.espCrosshair = C.espTeammate = C.aimEnabled = C.btEnabled = false;
+    C.godMode = C.skillNoCooldown = C.infStamina = C.infGrenades = C.infMag = C.infReserve = C.noRecoil = C.noSpread = false;
+    C.wepFullAuto = C.wepNoFalloff = C.wepInstantBall = C.wepFreeShop = false;
+    C.wepForceElement = 0; C.wepElemPowerMul = 1.f; C.wepBulletSpdMul = 1.f; C.wepPierceBonus = 0; C.wepPelletMul = 1; C.wepMaxCarry = 0;
+    C.freezeEnemies = C.oneHitKill = C.vacuumEnemies = C.supplyMagnet = C.timeScaleOn = C.flyMode = C.noclipMode = C.thirdPerson = C.infPoints = false;
+    C.coopAllGod = C.coopAutoRevive = C.coopAllInfAmmo = C.hostAntiFly = C.hostAntiCrash = false;
+    C.jumpMul = C.gravityScale = C.timeScale = 1.f;
     g_wantUnloadRestore.store(true);
     for (int i = 0; i < 20 && !g_unloadRestoreDone.load(); ++i) Sleep(10);
     Sleep(120);

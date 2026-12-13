@@ -426,6 +426,129 @@ inline void SetMovementModeNative(uintptr_t mv, uint8_t newMode, uint8_t customM
     ((Fn)fnAddr)((void*)mv, newMode, customMode);
 }
 
+// Native AController::LineOfSightTo (VTable +0x7C0, MUST run on Game Thread!)
+inline bool LineOfSightToNative(uintptr_t pc, uintptr_t otherActor, const Vec3& viewPoint, bool bAltChecks = false) {
+    if (!CanRead(pc, 8) || !otherActor) return true;
+    uintptr_t vt = SafeRead<uintptr_t>(pc);
+    if (!CanRead(vt + ds::kVOffCtrlLineOfSightTo, 8)) return true;
+    uintptr_t fnAddr = SafeRead<uintptr_t>(vt + ds::kVOffCtrlLineOfSightTo);
+    if (!fnAddr) return true;
+    using Fn = uint8_t(__fastcall*)(void*, const void*, const Vec3*, uint8_t);
+    return ((Fn)fnAddr)((void*)pc, (const void*)otherActor, &viewPoint, bAltChecks ? 1 : 0) != 0;
+}
+
+// Native AActor::TeleportTo (VTable +0x5F8, MUST run on Game Thread!)
+inline bool TeleportActorNative(uintptr_t actor, const Vec3& destLoc, const Rotator& destRot, bool bNoCheck = true) {
+    if (!CanRead(actor, 8)) return false;
+    uintptr_t vt = SafeRead<uintptr_t>(actor);
+    if (!CanRead(vt + ds::kVOffActorTeleportTo, 8)) return false;
+    uintptr_t fnAddr = SafeRead<uintptr_t>(vt + ds::kVOffActorTeleportTo);
+    if (!fnAddr) return false;
+    using Fn = uint8_t(__fastcall*)(void*, const Vec3*, const Rotator*, uint8_t, uint8_t);
+    return ((Fn)fnAddr)((void*)actor, &destLoc, &destRot, 0, bNoCheck ? 1 : 0) != 0;
+}
+
+// Native UWorld::GetWorldSettings + AWorldSettings::SetTimeDilation (MUST run on Game Thread!)
+inline float GetGlobalTimeDilationNative(uintptr_t world) {
+    if (!g_base || !world || !IsLiveUObject(world)) return 1.f;
+    using GetWSFn = void*(__fastcall*)(void*, uint8_t, uint8_t);
+    void* ws = ((GetWSFn)(g_base + ds::kRvaWorldGetWorldSettings))((void*)world, 0, 1);
+    if (!ws || !CanRead((uintptr_t)ws, ds::kWorldSettingsTimeDil + 4)) return 1.f;
+    float v = SafeRead<float>((uintptr_t)ws + ds::kWorldSettingsTimeDil);
+    return std::isfinite(v) ? v : 1.f;
+}
+
+inline bool SetGlobalTimeDilationNative(uintptr_t world, float dilation) {
+    if (!g_base || !world || !IsLiveUObject(world)) return false;
+    using GetWSFn = void*(__fastcall*)(void*, uint8_t, uint8_t);
+    void* ws = ((GetWSFn)(g_base + ds::kRvaWorldGetWorldSettings))((void*)world, 0, 1);
+    if (!ws || !CanRead((uintptr_t)ws, 8)) return false;
+    uintptr_t vt = SafeRead<uintptr_t>((uintptr_t)ws);
+    if (!CanRead(vt + ds::kVOffWorldSetTimeDilation, 8)) return false;
+    uintptr_t fnAddr = SafeRead<uintptr_t>(vt + ds::kVOffWorldSetTimeDilation);
+    if (!fnAddr) return false;
+    using SetDilFn = float(__fastcall*)(void*, float);
+    ((SetDilFn)fnAddr)(ws, dilation);
+    return true;
+}
+
+// Native UKismetSystemLibrary::LineTraceSingle (RVA 0x39FF5E0, MUST run on Game Thread!)
+// Returns true on blocking hit and populates outImpactPoint (+0x28) & outImpactNormal (+0x58).
+inline bool LineTraceSingleNative(uintptr_t worldCtx, const Vec3& start, const Vec3& end,
+                                  uintptr_t ignoreActor, Vec3& outImpactPoint, Vec3& outImpactNormal) {
+    if (!g_base || !worldCtx) return false;
+    TArray<uintptr_t> ignoreArr{};
+    uintptr_t ignoreBuf[1] = { ignoreActor };
+    if (ignoreActor) {
+        ignoreArr.data = ignoreBuf;
+        ignoreArr.count = 1;
+        ignoreArr.max = 1;
+    }
+    alignas(16) uint8_t hitBuf[0x140]{};
+    using TraceFn = uint8_t(__fastcall*)(void*, const Vec3*, const Vec3*, uint8_t, uint8_t,
+                                         const void*, uint8_t, void*, uint8_t);
+    uint8_t hit = ((TraceFn)(g_base + ds::kRvaKismetLineTraceSingle))(
+        (void*)worldCtx, &start, &end, 0, 0, &ignoreArr, 0, hitBuf, 1);
+    if (!hit) return false;
+    std::memcpy(&outImpactPoint,  hitBuf + 0x28, sizeof(Vec3));
+    std::memcpy(&outImpactNormal, hitBuf + 0x58, sizeof(Vec3));
+    return std::isfinite(outImpactPoint.x) && std::isfinite(outImpactPoint.y) && std::isfinite(outImpactPoint.z);
+}
+
+// Native ZWeaponComponent::ServerSelect (VTable +0x518, Game Thread)
+inline bool WeaponSelectSlotNative(uintptr_t wcomp, uint8_t slot) {
+    if (!CanRead(wcomp, 8)) return false;
+    uintptr_t vt = SafeRead<uintptr_t>(wcomp);
+    if (!CanRead(vt + ds::kVOffWepCompServerSelect, 8)) return false;
+    uintptr_t fnAddr = SafeRead<uintptr_t>(vt + ds::kVOffWepCompServerSelect);
+    if (!fnAddr) return false;
+    using Fn = void(__fastcall*)(void*, uint8_t);
+    ((Fn)fnAddr)((void*)wcomp, slot);
+    return true;
+}
+
+// Native ZGunsmithComponent::ClientOpen (VTable +0x4F8, Game Thread) — opens Gunsmith UI remotely!
+inline bool GunsmithClientOpenNative(uintptr_t gunsmithComp, uintptr_t benchActor) {
+    if (!CanRead(gunsmithComp, 8)) return false;
+    uintptr_t vt = SafeRead<uintptr_t>(gunsmithComp);
+    if (!CanRead(vt + ds::kVOffGunsmithClientOpen, 8)) return false;
+    uintptr_t fnAddr = SafeRead<uintptr_t>(vt + ds::kVOffGunsmithClientOpen);
+    if (!fnAddr) return false;
+    using Fn = void(__fastcall*)(void*, void*);
+    ((Fn)fnAddr)((void*)gunsmithComp, (void*)benchActor);
+    return true;
+}
+
+// Native ZWeaponComponent::GiveWeapon (RVA 0x5C44E50, Host Authority, Game Thread) — grants weapon to ANY player!
+inline int32_t WeaponGiveDefNative(uintptr_t wcomp, uintptr_t wepDef) {
+    if (!g_base || !wcomp || !wepDef || !IsLiveUObject(wcomp) || !IsLiveUObject(wepDef)) return -1;
+    using Fn = int32_t(__fastcall*)(void*, void*);
+    return ((Fn)(g_base + ds::kRvaZWeaponGiveWeapon))((void*)wcomp, (void*)wepDef);
+}
+
+// Native APlayerController::GetNetConnection (VTable +0x570, fallback +0x540, Game Thread)
+inline uintptr_t GetPCNetConnectionNative(uintptr_t pc) {
+    if (!CanRead(pc, ds::kPCNetConnection + 8)) return 0;
+    uintptr_t vt = SafeRead<uintptr_t>(pc);
+    if (CanRead(vt + ds::kVOffPCGetNetConnection, 8)) {
+        uintptr_t fnAddr = SafeRead<uintptr_t>(vt + ds::kVOffPCGetNetConnection);
+        if (fnAddr > 0x10000) {
+            using Fn = void*(__fastcall*)(void*);
+            uintptr_t conn = (uintptr_t)((Fn)fnAddr)((void*)pc);
+            if (conn) return conn;
+        }
+    }
+    return SafeRead<uintptr_t>(pc + ds::kPCNetConnection);
+}
+
+// Native engine wrapper 0x3834B40 -> constructs FNetCloseResult(0x0E) and invokes UNetConnection::Close(0x3B25940)
+inline bool CloseNetConnectionNative(uintptr_t netConn) {
+    if (!g_base || !netConn || !IsLiveUObject(netConn)) return false;
+    using Fn = void(__fastcall*)(void*);
+    ((Fn)(g_base + ds::kRvaCloseNetConnection))((void*)netConn);
+    return true;
+}
+
 // Rotate a local offset by FQuat
 inline Vec3 RotateByQuat(const Quat& q, const Vec3& v) {
     double tx = 2.0 * (q.y * v.z - q.z * v.y);

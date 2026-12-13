@@ -57,6 +57,10 @@ inline bool  g_bindAimKey = false;
 inline bool  g_bindBtKey = false;
 inline bool  g_bindRefillKey = false;
 inline bool  g_bindTpKey = false;
+inline bool  g_bindBlinkKey = false;
+inline bool  g_bindVacuumKey = false;
+inline bool  g_bindTimeScaleKey = false;
+inline bool  g_bindBookmarkKey = false;
 
 inline float*      g_editFloatPtr = nullptr;
 inline float       g_editLo = 0.1f, g_editHi = 9999999.f;
@@ -72,6 +76,22 @@ inline bool  g_aimHasLock = false;
 inline float g_aimLockX = 0.f, g_aimLockY = 0.f;
 inline bool  g_btHasLock = false;
 inline float g_btLockX = 0.f, g_btLockY = 0.f;
+
+struct LockTargetInfo {
+    bool         valid = false;
+    bool         isBt = false;
+    bool         isBoss = false;
+    bool         visible = true;
+    float        hp = 0.f;
+    float        maxHp = 100.f;
+    float        distM = 0.f;
+    float        predSx = 0.f;
+    float        predSy = 0.f;
+    std::wstring label;
+};
+inline std::mutex     g_lockInfoMtx;
+inline LockTargetInfo g_aimLockInfo;
+inline LockTargetInfo g_btLockInfo;
 
 inline void ShowToast(const wchar_t* msg, DWORD ms = 2500) {
     g_toastMsg = msg ? msg : L"";
@@ -462,7 +482,7 @@ inline void EnsureColorPickerBitmaps(float hue) {
 
 // ---- 1. Enemy ESP (Dynamic Short-Leg 11-Part Head + ZHitBoxComponent OBB + Zero-Lag Live Refresh) ----
 inline void DrawEnemyESP(Graphics& g, int w, int h, const ue5::CamView& cam) {
-    if (!C.espEnemy) return;
+    if (!C.espEnemy && !C.espOffscreen) return;
     std::vector<EnemySnap> snap;
     int remTotal = 0;
     {
@@ -477,7 +497,7 @@ inline void DrawEnemyESP(Graphics& g, int w, int h, const ue5::CamView& cam) {
     }
 
     // Dynamic Island (top center)
-    if (C.espIsland) {
+    if (C.espEnemy && C.espIsland) {
         int liveCnt = (int)snap.size();
         wchar_t txt[64];
         if (remTotal > liveCnt)
@@ -501,6 +521,9 @@ inline void DrawEnemyESP(Graphics& g, int w, int h, const ue5::CamView& cam) {
     Pen penBox(RgbColor(C.colEnemyBox, 240), 1.7f);
     Pen penVis(RgbColor(C.colEnemyVis, 240), 1.7f);
     Pen penOcc(RgbColor(C.colEnemyOcc, 240), 1.7f);
+    Pen penSkel(RgbColor(C.colSkeleton, 235), 1.6f);
+    Pen penSkelOut(Color(190, 0, 0, 0), 3.0f);
+    Pen penWeakRing(RgbColor(C.colEnemyHead, 245), 1.5f);
     Pen penOutline(Color(210, 0, 0, 0), 3.2f);
     Pen penRay(RgbColor(C.colEnemyRays, 200), 1.5f);
     SolidBrush brHead(RgbColor(C.colEnemyHead, 255));
@@ -511,6 +534,10 @@ inline void DrawEnemyESP(Graphics& g, int w, int h, const ue5::CamView& cam) {
     SolidBrush brHpFill(RgbColor(C.colEnemyHpBar, 255));
     SolidBrush brHpLow(Color(255, 255, 85, 85));
     SolidBrush brShortTag(Color(255, 255, 210, 80));
+    SolidBrush brOff(RgbColor(C.colOffscreen, 235));
+    SolidBrush brOffDanger(Color(255, 255, 70, 95));
+    SolidBrush brOffBoss(Color(255, 255, 205, 70));
+    Pen penOffOut(Color(220, 0, 0, 0), 1.5f);
 
     StringFormat sfCenter;
     sfCenter.SetAlignment(StringAlignmentCenter);
@@ -523,9 +550,53 @@ inline void DrawEnemyESP(Graphics& g, int w, int h, const ue5::CamView& cam) {
     static const int kEdges[12][2] = {
         {0,1},{1,3},{3,2},{2,0}, {4,5},{5,7},{7,6},{6,4}, {0,4},{1,5},{2,6},{3,7}
     };
+    // Exact CL-16282 EZBodyPart skeleton graph (0=Torso, 1=Head, 2=ArmL, 3=ArmR, 4=ForearmL, 5=ForearmR, 6=ThighL, 7=ThighR, 8=ShinL, 9=ShinR, 10=Pelvis)
+    static const int kBones[10][2] = {
+        {1,0}, {0,10}, {0,2}, {2,4}, {0,3}, {3,5}, {10,6}, {6,8}, {10,7}, {7,9}
+    };
 
     for (const auto& e : snap) {
         if (e.distM > C.espEnemyMaxDist) continue;
+
+        // Offscreen Enemy Direction Warning Arrows (even if behind camera!)
+        if (C.espOffscreen) {
+            float tx0 = 0.f, ty0 = 0.f;
+            bool inFront = ue5::ProjectW2S(cam, e.chestPos, tx0, ty0);
+            bool onScr = inFront && tx0 >= 18.f && tx0 <= (float)w - 18.f && ty0 >= 18.f && ty0 <= (float)h - 18.f;
+            if (!onScr) {
+                ue5::Vec3 d = e.chestPos - cam.loc;
+                double rx = d.x * cam.right.x + d.y * cam.right.y + d.z * cam.right.z;
+                double ry = -(d.x * cam.up.x  + d.y * cam.up.y  + d.z * cam.up.z);
+                double len2 = std::sqrt(rx * rx + ry * ry);
+                float dx2 = (len2 > 1e-3) ? (float)(rx / len2) : 0.f;
+                float dy2 = (len2 > 1e-3) ? (float)(ry / len2) : 1.f;
+                float maxR = std::min((float)w, (float)h) * 0.45f;
+                float rad  = std::min(maxR, C.espOffscreenRadius);
+                float ax = w * 0.5f + dx2 * rad;
+                float ay = h * 0.5f + dy2 * rad;
+                float px2 = -dy2, py2 = dx2; // perpendicular
+                bool bossLike = e.isBoss || e.kind == 5 || e.kind == 6 || e.kind == 7 || e.kind == 12;
+                float sz = bossLike ? 13.f : (e.distM < 12.f ? 11.5f : 9.f);
+                PointF tri[3] = {
+                    { ax + dx2 * sz,                   ay + dy2 * sz },
+                    { ax - dx2 * sz * 0.65f + px2 * sz * 0.72f, ay - dy2 * sz * 0.65f + py2 * sz * 0.72f },
+                    { ax - dx2 * sz * 0.65f - px2 * sz * 0.72f, ay - dy2 * sz * 0.65f - py2 * sz * 0.72f }
+                };
+                SolidBrush* arrowBr = bossLike ? &brOffBoss : (e.distM < 12.f ? &brOffDanger : &brOff);
+                g.FillPolygon(arrowBr, tri, 3);
+                g.DrawPolygon(&penOffOut, tri, 3);
+                if (e.distM < 35.f || bossLike) {
+                    wchar_t db[24];
+                    swprintf(db, 24, bossLike ? L"B %.0fm" : L"%.0fm", e.distM);
+                    float lx = ax - dx2 * (sz + 14.f);
+                    float ly = ay - dy2 * (sz + 14.f);
+                    RectF tr(lx - 26.f, ly - 8.f, 52.f, 16.f);
+                    g.DrawString(db, -1, g_fontXS, RectF(tr.X + 1.f, tr.Y + 1.f, tr.Width, tr.Height), &sfCenter, &brShadow);
+                    g.DrawString(db, -1, g_fontXS, tr, &sfCenter, arrowBr);
+                }
+            }
+        }
+        if (!C.espEnemy) continue;
 
         // Project all 8 corners of the live ZHitBoxComponent OBB!
         // Because ZHitBoxComponent automatically shrinks from 90cm -> 36cm on short-leg crawlers,
@@ -590,6 +661,25 @@ inline void DrawEnemyESP(Graphics& g, int w, int h, const ue5::CamView& cam) {
         if (C.espBox2D) {
             g.DrawRectangle(&penOutline, minX, minY, bw, bh);
             g.DrawRectangle(usePen, minX, minY, bw, bh);
+        }
+
+        // 11-Part Skeleton & Weakpoint Ring (skips severed/detached limbs >140cm!)
+        if (C.espSkeleton && !e.isBoss) {
+            for (int bi = 0; bi < 10; ++bi) {
+                int a = kBones[bi][0], b = kBones[bi][1];
+                if (!e.partsValid[a] || !e.partsValid[b]) continue;
+                if ((e.parts[a] - e.parts[b]).Length() > 140.0) continue;
+                float ax = 0.f, ay = 0.f, bx = 0.f, by = 0.f;
+                if (ue5::ProjectW2S(cam, e.parts[a], ax, ay) && ue5::ProjectW2S(cam, e.parts[b], bx, by)) {
+                    g.DrawLine(&penSkelOut, ax, ay, bx, by);
+                    g.DrawLine(&penSkel,    ax, ay, bx, by);
+                }
+            }
+            if (headOk) {
+                float wr = std::max(4.5f, std::min(14.f, 160.f / std::max(4.f, e.distM)));
+                g.DrawEllipse(&penSkelOut,  hx - wr, hy - wr, wr * 2.f, wr * 2.f);
+                g.DrawEllipse(&penWeakRing, hx - wr, hy - wr, wr * 2.f, wr * 2.f);
+            }
         }
 
         // Exact Head Dot (Part[1] world pos — tracks standing & short-leg crawlers!)
@@ -809,9 +899,84 @@ inline void DrawPropESP(Graphics& g, int w, int h, const ue5::CamView& cam) {
     }
 }
 
-// ---- Aim & Trajectory Visuals ----
+// ---- 4. Teammate ESP (Independent! Works for both Host & Client) ----
+inline void DrawTeammateESP(Graphics& g, int w, int h, const ue5::CamView& cam) {
+    if (!C.espTeammate || !cam.valid) return;
+    std::vector<PlayerEntry> players;
+    {
+        std::lock_guard<std::mutex> lk(g_snapMtx);
+        players = g_worldSnap.players;
+    }
+    if (players.empty()) return;
+
+    g.SetSmoothingMode(SmoothingModeHighSpeed);
+    Pen penTeam(RgbColor(C.colTeammate, 240), 1.7f);
+    Pen penDown(RgbColor(C.colTeammateDown, 255), 2.2f);
+    Pen penOut(Color(210, 0, 0, 0), 3.2f);
+    SolidBrush brTeam(RgbColor(C.colTeammate, 255));
+    SolidBrush brDown(RgbColor(C.colTeammateDown, 255));
+    SolidBrush brShadow(Color(225, 0, 0, 0));
+    SolidBrush brHpBg(Color(200, 12, 14, 20));
+    SolidBrush brPill(Color(205, 16, 18, 28));
+
+    StringFormat sfCenter;
+    sfCenter.SetAlignment(StringAlignmentCenter);
+    sfCenter.SetLineAlignment(StringAlignmentCenter);
+    sfCenter.SetFormatFlags(StringFormatFlagsNoWrap);
+
+    for (const auto& p : players) {
+        if (p.isLocal || !p.hasPos) continue;
+        ue5::Vec3 livePos = p.pos;
+        if (p.pawn && ue5::IsLiveUObject(p.pawn)) ue5::GetActorLocation(p.pawn, livePos);
+        float distM = (float)((livePos - cam.loc).Length() * 0.01);
+
+        float tx = 0.f, ty = 0.f, bx = 0.f, by = 0.f;
+        bool okTop = ue5::ProjectW2S(cam, { livePos.x, livePos.y, livePos.z + (p.downed ? 35.0 : 88.0) }, tx, ty);
+        bool okBot = ue5::ProjectW2S(cam, { livePos.x, livePos.y, livePos.z - 88.0 }, bx, by);
+        if (!okTop && !okBot) continue;
+        if (!okTop) { tx = bx; ty = by - 36.f; }
+        if (!okBot) { bx = tx; by = ty + 36.f; }
+        if (tx < -80.f || tx > (float)w + 80.f || ty < -80.f || by > (float)h + 80.f) continue;
+
+        bool isDown = C.espTeammateDowned && p.downed;
+        float bh = std::max(22.f, std::fabs(by - ty));
+        float bw = std::max(14.f, bh * 0.48f);
+        float cx = (tx + bx) * 0.5f;
+        float minX = cx - bw * 0.5f, minY = std::min(ty, by);
+
+        if (C.espTeammateBox) {
+            g.DrawRectangle(&penOut, minX, minY, bw, bh);
+            g.DrawRectangle(isDown ? &penDown : &penTeam, minX, minY, bw, bh);
+        }
+
+        // Teammate HP bar (bottom)
+        float hpFrac = std::max(0.f, std::min(1.f, p.hp01));
+        float barW = std::max(34.f, std::min(80.f, bw));
+        float barX = cx - barW * 0.5f, barY = minY + bh + 3.f;
+        g.FillRectangle(&brHpBg, barX - 1.f, barY - 1.f, barW + 2.f, 6.f);
+        if (hpFrac > 0.005f) g.FillRectangle(isDown ? &brDown : &brTeam, barX, barY, barW * hpFrac, 4.f);
+
+        wchar_t lbl[128];
+        if (isDown) {
+            swprintf(lbl, 128, T(L"[倒地求救] %ls  %.0fm", L"[倒地求救] %ls  %.0fm", L"[DOWNED] %ls  %.0fm"), p.name.c_str(), distM);
+        } else {
+            swprintf(lbl, 128, L"%ls  %.0f%%  %.0fm", p.name.c_str(), hpFrac * 100.f, distM);
+        }
+        float pw = std::max(78.f, EstTextWidth(lbl, 7.6f) + 14.f);
+        float px = cx - pw * 0.5f, py = minY - 22.f;
+        g.FillRectangle(&brPill, px, py, pw, 18.f);
+        g.DrawRectangle(isDown ? &penDown : &penTeam, px, py, pw, 18.f);
+        RectF tr(px, py, pw, 18.f);
+        g.DrawString(lbl, -1, g_fontXS, RectF(tr.X + 1.f, tr.Y + 1.f, tr.Width, tr.Height), &sfCenter, &brShadow);
+        g.DrawString(lbl, -1, g_fontXS, tr, &sfCenter, isDown ? &brDown : &brTeam);
+    }
+}
+
+// ---- Aim, Trajectory, Tactical Crosshair & Lock Target Info Visuals ----
 inline void DrawCombatVisuals(Graphics& g, int w, int h) {
     float cx = w * 0.5f, cy = h * 0.5f;
+    bool anyLock = (C.aimEnabled && g_aimHasLock) || (C.btEnabled && g_btHasLock);
+
     if (C.aimEnabled) {
         if (C.aimDrawFov) {
             Pen p(Color(165, 198, 178, 255), 1.4f);
@@ -834,6 +999,75 @@ inline void DrawCombatVisuals(Graphics& g, int w, int h) {
             g.DrawLine(&p, cx, cy, g_btLockX, g_btLockY);
             SolidBrush dot(ValueC());
             g.FillEllipse(&dot, g_btLockX - 3.5f, g_btLockY - 3.5f, 7.f, 7.f);
+        }
+    }
+
+    // Tactical Crosshair
+    if (C.espCrosshair) {
+        Pen pOut(Color(210, 0, 0, 0), 3.2f);
+        Color chCol = anyLock ? Color(255, 255, 120, 170) : RgbColor(C.colCrosshair, 240);
+        Pen pCh(chCol, 1.6f);
+        float gap = anyLock ? 5.f : 6.f;
+        float arm = 8.f;
+        g.DrawLine(&pOut, cx - gap - arm, cy, cx - gap, cy);
+        g.DrawLine(&pOut, cx + gap, cy, cx + gap + arm, cy);
+        g.DrawLine(&pOut, cx, cy - gap - arm, cx, cy - gap);
+        g.DrawLine(&pOut, cx, cy + gap, cx, cy + gap + arm);
+        g.DrawLine(&pCh,  cx - gap - arm, cy, cx - gap, cy);
+        g.DrawLine(&pCh,  cx + gap, cy, cx + gap + arm, cy);
+        g.DrawLine(&pCh,  cx, cy - gap - arm, cx, cy - gap);
+        g.DrawLine(&pCh,  cx, cy + gap, cx, cy + gap + arm);
+        SolidBrush dotOut(Color(220, 0, 0, 0));
+        SolidBrush dotIn(chCol);
+        g.FillEllipse(&dotOut, cx - 2.3f, cy - 2.3f, 4.6f, 4.6f);
+        g.FillEllipse(&dotIn,  cx - 1.5f, cy - 1.5f, 3.0f, 3.0f);
+    }
+
+    // Lock-on Target Info Bar + Ballistic Intercept Diamond
+    if (C.espTargetInfo && anyLock) {
+        LockTargetInfo info{};
+        {
+            std::lock_guard<std::mutex> lk(g_lockInfoMtx);
+            if (C.btEnabled && g_btHasLock && g_btLockInfo.valid) info = g_btLockInfo;
+            else if (C.aimEnabled && g_aimHasLock && g_aimLockInfo.valid) info = g_aimLockInfo;
+        }
+        if (info.valid) {
+            // Draw crisp lead-prediction diamond at predicted intercept point
+            float px = info.predSx, py = info.predSy;
+            if (px >= 0.f && px <= (float)w && py >= 0.f && py <= (float)h) {
+                PointF dia[4] = { {px, py - 6.f}, {px + 6.f, py}, {px, py + 6.f}, {px - 6.f, py} };
+                Pen pOut(Color(220, 0, 0, 0), 2.8f);
+                Pen pDia(info.isBt ? ValueC() : Color(255, 255, 110, 165), 1.6f);
+                g.DrawPolygon(&pOut, dia, 4);
+                g.DrawPolygon(&pDia, dia, 4);
+            }
+
+            // Sleek target info pill tucked right below Dynamic Island (zero sightline obstruction)
+            float hpFrac = (info.maxHp > 0.01f) ? std::max(0.f, std::min(1.f, info.hp / info.maxHp)) : 0.f;
+            wchar_t hdr[128];
+            const wchar_t* tag = info.isBt ? L"BT" : L"AIM";
+            const wchar_t* visTxt = C.espVisCheck ? (info.visible ? T(L"可见", L"可見", L"VIS") : T(L"遮挡", L"遮擋", L"OCC")) : L"";
+            if (visTxt[0])
+                swprintf(hdr, 128, L"[%ls] %ls  %.0f/%.0f  %.0fm  [%ls]", tag, info.label.c_str(), info.hp, info.maxHp, info.distM, visTxt);
+            else
+                swprintf(hdr, 128, L"[%ls] %ls  %.0f/%.0f  %.0fm", tag, info.label.c_str(), info.hp, info.maxHp, info.distM);
+
+            float iw = std::max(240.f, EstTextWidth(hdr, 8.2f) + 34.f);
+            float ih = 36.f;
+            float ix = (w - iw) * 0.5f;
+            float iy = (C.espEnemy && C.espIsland) ? 64.f : 16.f;
+            FillRound(g, RectF(ix, iy, iw, ih), 10.f, Color(235, 16, 18, 28));
+            StrokeRound(g, RectF(ix + 0.5f, iy + 0.5f, iw - 1.f, ih - 1.f), 10.f,
+                        info.isBoss ? Color(235, 255, 205, 70) : (info.isBt ? ValueC() : Accent(230)), 1.3f);
+            TextOutlined(g, hdr, RectF(ix + 8.f, iy + 2.f, iw - 16.f, 20.f), TextC(), g_fontXS, true);
+
+            // Mini HP bar inside pill
+            float bx = ix + 14.f, by = iy + 25.f, bw = iw - 28.f;
+            FillRound(g, RectF(bx, by, bw, 5.f), 2.5f, Color(200, 32, 36, 52));
+            if (hpFrac > 0.005f) {
+                FillRound(g, RectF(bx, by, bw * hpFrac, 5.f), 2.5f,
+                          hpFrac > 0.35f ? RgbColor(C.colEnemyHpBar) : Color(255, 255, 85, 85));
+            }
         }
     }
 }

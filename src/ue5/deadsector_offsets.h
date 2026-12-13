@@ -23,11 +23,13 @@ constexpr uintptr_t kRvaZPSApplyDamage         = 0x54C5430; // void ZPlayerState
 constexpr uintptr_t kRvaZPSSetHealth01         = 0x54C7890; // void ZPlayerState::SetHealth01(float newHp01) — ALL damage/heal callers!
 constexpr uintptr_t kRvaZWeaponServerFire      = 0x5C3DD00; // void ZWeaponComponent::ServerFire_Impl(ZShot* shot)
 constexpr uintptr_t kRvaZWeaponFireOneShot     = 0x5C35D60; // void ZWeaponComponent::FireOneShot(double fireTime) — client raycast!
+constexpr uintptr_t kRvaZWeaponGiveWeapon      = 0x5C44E50; // int32 ZWeaponComponent::GiveWeapon(ZWeaponDef* def) — Host Authority!
 constexpr uintptr_t kRvaGetWeaponAmmoDef       = 0x5B3BC40; // MothAmmoDef* GetWeaponAmmoDef(ZWeaponDef* def, int32 energyOverride)
 constexpr uintptr_t kRvaZMetaPickDraft         = 0x593A9D0; // bool ZPlayerMetaComponent::ServerPickDraft_Core(int idx, int rev)
 constexpr uintptr_t kRvaZMetaLookupUpgradeRow  = 0x4247990; // const ZFieldUpgradeRow* LookupUpgradeRow(uint8 id)
 constexpr uintptr_t kRvaZMetaApplyUpgradeRow   = 0x4245660; // void ApplyUpgradeRow(void* modStats, const ZFieldUpgradeRow* row)
 constexpr uintptr_t kRvaZMetaRefreshMods       = 0x59329B0; // void ZPlayerMetaComponent::RefreshAndRep()
+constexpr uintptr_t kRvaZMetaRebuildModStats   = 0x593C4C0; // void ZPlayerMetaComponent::RebuildModStats() — preserves class/permanent perks!
 constexpr uintptr_t kRvaZMetaOfferDraft        = 0x593DC90; // void ZPlayerMetaComponent::OfferDraft(int round)
 constexpr uintptr_t kRvaZCheatSetHealth        = 0x5469FD0; // ZCheatComponent::ServerSetHealth_Impl(bool bOn, int tag)
 constexpr uintptr_t kRvaZCheatSetAmmo          = 0x54697B0; // ZCheatComponent::ServerSetAmmo_Impl(bool bOn, int tag)
@@ -48,12 +50,21 @@ constexpr uintptr_t kRvaSupplyDropInit         = 0x5119E30; // void ZSupplyDrop:
 constexpr uintptr_t kRvaRunEventsGetConfig     = 0x4227EF0; // const void* GetRunEventsConfig()
 constexpr uintptr_t kRvaActorSetEnableCol      = 0x34D7270; // void AActor::SetActorEnableCollision(bool bEnable)
 constexpr uintptr_t kRvaProjectWorldToScreen   = 0x394A490; // bool UGameplayStatics::ProjectWorldToScreen(PC*, FVector*, FVector2D*, bool)
+constexpr uintptr_t kRvaWorldGetWorldSettings  = 0x4005020; // AWorldSettings* UWorld::GetWorldSettings(bool bCheckStreamingPersistent, bool bChecked)
+constexpr uintptr_t kRvaKismetLineTraceSingle  = 0x39FF5E0; // bool UKismetSystemLibrary::LineTraceSingle(...)
+constexpr uintptr_t kRvaCloseNetConnection     = 0x3834B40; // void CloseNetConnection(UNetConnection* conn) -> FNetCloseResult + UNetConnection::Close(0x3B25940)
 
-// ---- Key Native VTable Byte Offsets (CL-16282, unchanged) ----
+// ---- Key Native VTable Byte Offsets (CL-16282, verified) ----
 constexpr uint32_t kVOffActorGetBounds         = 0x0358; // void AActor::GetActorBounds(bool bOnlyCol, FVector& Orig, FVector& Ext, bool bChild)
+constexpr uint32_t kVOffGunsmithClientOpen     = 0x04F8; // void ZGunsmithComponent::ClientOpen(ZGunsmithBench* Bench)
+constexpr uint32_t kVOffWepCompServerSelect    = 0x0518; // void ZWeaponComponent::ServerSelect(uint8 slot)
+constexpr uint32_t kVOffPCGetNetConnection     = 0x0570; // UNetConnection* APlayerController::GetNetConnection()
+constexpr uint32_t kVOffActorTeleportTo        = 0x05F8; // bool AActor::TeleportTo(const FVector& DestLoc, const FRotator& DestRot, bool bIsATest, bool bNoCheck)
 constexpr uint32_t kVOffMoveSetMode            = 0x0650; // void UCharacterMovementComponent::SetMovementMode(uint8 mode, uint8 custom)
 constexpr uint32_t kVOffGSGetWorldTime         = 0x0768; // double AGameStateBase::GetServerWorldTimeSeconds()
 constexpr uint32_t kVOffPrimSetColEnabled      = 0x0778; // void UPrimitiveComponent::SetCollisionEnabled(uint8 newType)
+constexpr uint32_t kVOffWorldSetTimeDilation   = 0x07A0; // float AWorldSettings::SetTimeDilation(float NewTimeDilation)
+constexpr uint32_t kVOffCtrlLineOfSightTo      = 0x07C0; // bool AController::LineOfSightTo(const AActor* Other, const FVector& ViewPoint, bool bAltChecks)
 
 // ---- FUObjectArray / UObject / UStruct / FField ----
 constexpr uint32_t kFUObjectItemStride     = 0x18;
@@ -81,6 +92,7 @@ constexpr uint32_t kWorldGameState         = 0x01B0;
 constexpr uint32_t kWorldLevels            = 0x01C8;
 constexpr uint32_t kWorldGameInstance      = 0x0228;
 constexpr uint32_t kWorldTimeSeconds       = 0x0840; // double UWorld::TimeSeconds
+constexpr uint32_t kWorldSettingsTimeDil   = 0x0400; // float AWorldSettings::TimeDilation (CL-16282 verified)
 constexpr uint32_t kLevelActors            = 0x00A0; // TArray<AActor*>
 
 constexpr uint32_t kActorFlags60           = 0x0060; // bit 0x80 = bHidden
@@ -104,6 +116,7 @@ constexpr uint32_t kPCPlayer               = 0x0368;
 constexpr uint32_t kPCAcknowledgedPawn     = 0x0370;
 constexpr uint32_t kPCMyHUD                = 0x0378;
 constexpr uint32_t kPCCameraManager        = 0x0380;
+constexpr uint32_t kPCNetConnection        = 0x0540; // UNetConnection* APlayerController::NetConnection (CL-16282 verified)
 constexpr uint32_t kPCControlRot           = 0x0340; // AController::ControlRotation (CL-15522)
 constexpr uint32_t kPCIsLocal              = 0x06E4; // APlayerController::IsLocalController (CL-15522)
 constexpr uint32_t kCamCachePOV            = 0x1580; // FMinimalViewInfo: Loc(0x00, 3d), Rot(0x18, 3d), FOV(0x30, float) (+0x10 from AActor growth)
@@ -129,9 +142,14 @@ constexpr uint32_t kMoveMaxWalkCrouched    = 0x028C; // float
 constexpr uint32_t kMoveMaxFlySpeed        = 0x0294; // float
 constexpr uint32_t kMoveCheatFlying        = 0x0565; // bool bit
 constexpr uint32_t kMoveSprintSpeed        = 0x0FD8; // float (unused; speed via GetMaxSpeed hook)
+constexpr uint32_t kMoveStaminaBaseMax     = 0x0FE0; // float ZMoveStamina base max stamina (CL-16282 verified)
+constexpr uint32_t kMoveStaminaExhausted   = 0x1015; // uint8 sprint exhaustion lockout flag (CL-16282 verified)
+constexpr uint32_t kMoveStaminaCur         = 0x1018; // float current sprint stamina (CL-16282 verified)
 constexpr uint32_t kMoveSpeedScale         = 0x111C; // float (unused; speed via GetMaxSpeed hook)
+constexpr uint32_t kMoveStaminaScale       = 0x1128; // float Marathon stamina multiplier (CL-16282 verified)
 
 // ---- PlayerState / GameState / PlayerMeta (CL-15522) ----
+constexpr uint32_t kPSPawnPrivate          = 0x0340; // APawn* APlayerState::PawnPrivate (CL-16282 verified)
 constexpr uint32_t kPSPoints               = 0x0398; // int32
 constexpr uint32_t kPSDowned               = 0x03A4; // bool
 constexpr uint32_t kPSHealth01             = 0x03A8; // float
@@ -202,9 +220,18 @@ constexpr uint32_t kEnemyPartsBase         = 0x2380; // 11 body parts world posi
 constexpr uint32_t kEnemyPartStride        = 0x0100;
 constexpr uint32_t kEnemyHitCacheBase      = 0x8670; // 11 live hitbox FTransform cache (stride 0x60, Trans@+0x20) (CL-16282: +0x10)
 constexpr uint32_t kEnemyHitCacheStride    = 0x0060;
-// Verified EZBodyPart enum order: 0=Torso, 1=Head, 2..9=Limbs, 10=Pelvis!
+// Verified EZBodyPart enum order (CL-16282):
+// 0=Torso, 1=Head, 2=ArmL, 3=ArmR, 4=ForearmL, 5=ForearmR, 6=ThighL, 7=ThighR, 8=ShinL, 9=ShinR, 10=Pelvis
 constexpr int      kEnemyPartTorso         = 0;
 constexpr int      kEnemyPartHead          = 1;      // Tracks exact head world pos on standing AND short-leg crawlers!
+constexpr int      kEnemyPartArmL          = 2;
+constexpr int      kEnemyPartArmR          = 3;
+constexpr int      kEnemyPartForearmL      = 4;
+constexpr int      kEnemyPartForearmR      = 5;
+constexpr int      kEnemyPartThighL        = 6;
+constexpr int      kEnemyPartThighR        = 7;
+constexpr int      kEnemyPartShinL         = 8;
+constexpr int      kEnemyPartShinR         = 9;
 constexpr int      kEnemyPartPelvis        = 10;
 constexpr uint32_t kEnemyLifeState         = 0x7A50; // EZEnemyLife: 0=Alive, 2=Entering, 4=Dead/Corpse (CL-16282: +0x10)
 constexpr uint32_t kEnemyMoveSpeed         = 0x7ED8; // float base walk/crawl speed (CL-16282: +0x10)
@@ -218,8 +245,12 @@ constexpr uint32_t kWepCompDeltaQuat       = 0x02F0; // FQuat (double x4)
 constexpr uint32_t kWepCompHasPrev         = 0x0310; // uint8
 constexpr uint32_t kWepCompRecoilCnt       = 0x0488; // int32 active recoil entries
 
-// ---- Weapons & Pickups & Props (CL-15522) ----
+// ---- Weapons & Pickups & Props (CL-16282 verified) ----
+constexpr uint32_t kWepCompMaxCarry        = 0x00E0; // int32 ZWeaponComponent::MaxCarry (weapon slot cap!)
 constexpr uint32_t kWepCompLoadout         = 0x0100; // TArray<ZWeaponDef*>
+constexpr uint32_t kWepCompBuilds          = 0x0110; // TArray<ZWeaponBuild> (stride 0x30: FName WeaponId@+0, uint8 Mark@+8, TArray Fitted@+10, TArray Nodes@+20)
+constexpr uint32_t kWepBuildStride         = 0x0030;
+constexpr uint32_t kWepBuildMarkOff        = 0x0008; // uint8 Gunsmith Mark tier
 constexpr uint32_t kWepCompAmmo            = 0x0120; // TArray<ZAmmoSlot> (elem size 0x0C: int32 Mag, int32 Reserve, u8 FireMode, u8 Reloads)
 constexpr uint32_t kWepCompCurrentSlot     = 0x0130; // uint8
 constexpr uint32_t kWepCompReloading       = 0x0131; // bool
@@ -227,19 +258,33 @@ constexpr uint32_t kWepCompReloading       = 0x0131; // bool
 constexpr uint32_t kWepDefId               = 0x0030; // FName
 constexpr uint32_t kWepDefDisplayName      = 0x0038; // FText
 constexpr uint32_t kWepDefFamily           = 0x0048; // FName (Pistol/Smg/Rifle/Shotgun/Sniper/Lmg/Special/Melee/Thrown)
-constexpr uint32_t kWepDefFireModel        = 0x0060; // uint8 (0=Ballistic, 1=Projectile, 2=Melee, 3=Thrown, 4=Beam)
+constexpr uint32_t kWepDefFireModel        = 0x0060; // uint8 (0=Hitscan/Ballistic, 1=Projectile, 2=Melee, 3=Thrown, 4=Beam)
+constexpr uint32_t kWepDefDamageClass      = 0x0061; // uint8 EZDamageClass
+constexpr uint32_t kWepDefPierceTier       = 0x0068; // int32 armor/cover pierce tier (clamped <=3 in engine)
+constexpr uint32_t kWepDefMuzzleEnergyJ    = 0x006C; // int32 muzzle energy Joules (drives MothAmmoDef cover pen)
 constexpr uint32_t kWepDefDamage           = 0x0078; // float (CL-16014: +0x04 after ProfileId)
+constexpr uint32_t kWepDefPellets          = 0x007C; // int32 pellet count per shot
 constexpr uint32_t kWepDefRpm              = 0x0080; // float (CL-16014: +0x04)
+constexpr uint32_t kWepDefAutomatic        = 0x0088; // uint8 bAutomatic (verified SetBitFunc 0x14EACB0)
+constexpr uint32_t kWepDefFireModes        = 0x0090; // TArray<ZFireModeSpec> (stride 0x10: u8 Mode@+0, i32 BurstCount@+4, f32 Rpm@+8, f32 BurstCooldown@+C)
+constexpr uint32_t kWepDefRangeM           = 0x00A4; // float effective range meters
+constexpr uint32_t kWepDefFalloffStartM    = 0x00A8; // float damage falloff start meters
+constexpr uint32_t kWepDefFalloffMinScale  = 0x00AC; // float damage falloff minimum scale
+constexpr uint32_t kWepDefElement          = 0x00B8; // uint8 EZElementTag (0=None, 1=Fire, 2=Frost, 3=Shock, 4=Acid)
 constexpr uint32_t kWepDefElementChance    = 0x00BC; // float (CL-16014: +0x08 after DeadTimeCycleScale)
+constexpr uint32_t kWepDefElementPower     = 0x00C0; // float elemental potency multiplier
 constexpr uint32_t kWepDefProjSpeed        = 0x00C4; // float ZProjectileSpec::SpeedCmS (FireModel == 1, CL-16014: +0x08)
 constexpr uint32_t kWepDefProjGravity      = 0x00C8; // float ZProjectileSpec::GravityScale (FireModel == 1, CL-16014: +0x08)
 constexpr uint32_t kAmmoDefMuzzleVel       = 0x003C; // float MothAmmoDef::MuzzleVelocity (m/s)
 constexpr uint32_t kAmmoDefRetained100m    = 0x0040; // float MothAmmoDef::VelocityRetainedAt100m
 constexpr uint32_t kAmmoDefFlightScale     = 0x0048; // float MothAmmoDef::FlightScale (effSpeed = MuzzleVel * FlightScale * 100 cm/s)
 constexpr uint32_t kAmmoDefSyncWindow      = 0x004C; // float MothAmmoDef::SyncWindowSeconds (~0.050s)
+constexpr uint32_t kAmmoDefPenBudget       = 0x0050; // float MothAmmoDef::PenetrationBudget
+constexpr uint32_t kAmmoDefMaxHops         = 0x005C; // int32 MothAmmoDef::MaxHops
 constexpr uint32_t kWepDefSpreadRad        = 0x01B8; // float (CL-16014: +0x08)
 constexpr uint32_t kWepDefAdsSpreadScale   = 0x01BC; // float (CL-16014: +0x08)
 constexpr uint32_t kWepDefRecoilRad        = 0x01C0; // float (CL-16014: +0x08)
+constexpr uint32_t kWepDefLivingPierce     = 0x01E0; // int32 living-target extra penetrations (verified 0x5C38F1A / 0x5B46525, engine cap 8)
 constexpr uint32_t kWepDefMagSize          = 0x01E8; // int32 (CL-16014: +0x08)
 constexpr uint32_t kWepDefReserveMax       = 0x01EC; // int32 (CL-16014: +0x08)
 constexpr uint32_t kWepDefReloadSeconds    = 0x01F0; // float (CL-16014: +0x08)

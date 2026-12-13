@@ -4,6 +4,55 @@
 
 ---
 
+## [v1.8.0] - 2026-12-13 — 全队联机增益 · 队友精准支援 · 房主房间守护 (`CL-16282`)
+- **新增「联机整活 → 房主守护」二级子页（零新增内联挂钩，全量 `END` 无损还原）**：
+  - **全队持续增益（房主权威）**：
+    - **全队无敌（`coopAllGod`）**：复用 `ZPlayerState::ApplyDamage (0x54C5430)` 与 `SetHealth01 (0x54C7890)` 双挂钩，房主端自动拦截房间内全部 `Role == 3` 玩家受击与掉血；
+    - **全队倒地自动急救守护（`coopAutoRevive`）**：主线程自动拉起任何倒地或濒死队友并回满生命；
+    - **全队无限弹药与手雷（`coopAllInfAmmo`）**：主线程定时为全队补满枪械弹匣/备弹并调用 `GetOrCreateArsenalKit + AddGrenades` 补满手雷。
+  - **全队配发神装与战地升级**：
+    - 接入实锤原生 **`ZWeaponComponent::GiveWeapon (0x5C44E50)`**，支持从「枪械库」或「房主守护」页直接向**选中队友或全队**配发任意枪械（并在「枪械库」详情卡新增「向全队发放此枪械」快捷按钮）；
+    - 自动定位队友专属 `ZPlayerMetaComponent`（按 `Outer == PlayerState` 缓存），支持一键向**选中队友或全队**发放当前选中的战地升级。
+  - **房主防外挂与防炸房守护**：
+    - **防客机飞天 / 异常高速（`hostAntiFly`）**：监控非本机客机 `MovementMode (+0x241)` 与水平速度，发现异常 `MOVE_Flying (5)` 或超速（`> 2200 cm/s`）时强制调用 `SetMovementMode(Walking)` 并拉回最近合法地面坐标（不影响房主自身飞行）；
+    - **防异常刷怪炸房（`hostAntiCrash` + `hostMaxEnemies` 可调 `40~250`）**：存活普通敌人超出安全上限时自动调用 `ZEnemy::ForcedDeath` 熔断清理最远超额怪（保留全部 Boss），面板实时统计拦截/熔断次数。
+- **升级「联机整活 → 玩家列表」交互支援与房主管控面板**：
+  - 选中队友新增：**补满弹药与手雷**、**发放选定枪械**、**冻结 / 解冻该玩家**（坐标锚定 + 临时清零移速，列表中实时显示 `[冻结]` 徽章，支持一键全解冻与 `END` 自动还原）以及**踢出该玩家（Kick）**（通过实锤 `APlayerController::GetNetConnection (VTable +0x570)` + 引擎安全断连封装 `0x3834B40 → UNetConnection::Close (0x3B25940)` 干净踢出远程客机，双保险防踢本机）；
+  - 全队一键操作新增：**全队满血复活**、**全队补满弹药与手雷**、**全队 +10,000 点数**与**全队拉至身边**。
+
+## [v1.7.1] - 2026-12-13 — 修复活体穿甲、弹丸倍率上限 20x 与死寂时刻后世界速度失效 (`CL-16282`)
+- **修复「超级穿透」无效**：反汇编实锤 `ZWeaponDef::PierceTier (+0x68)` 在引擎中被限幅至 `3` 且仅用于掩体/装甲，而**活体连续穿透数**由 `0x5B46525` 从 **`ZWeaponDef + 0x1E0`（`LivingPierce`）** + `ModStats[7]` 读取（引擎上限 `8` 名敌人）。现同步覆写 `LivingPierce (+0x1E0)`、`PierceTier (+0x68)`、`MuzzleEnergyJ (+0x6C)` 与 `MothAmmoDef::PenetrationBudget (+0x50)` / `MaxHops (+0x5C)`，活体连穿与掩体穿透双双真实生效且支持无损还原。
+- **单发弹丸倍率上限提升至 `20x`**：滑块与配置上限由 `8x` 放宽至 **`20x`**，单发总弹丸封顶对齐引擎射线硬上限 **`62` 发**（实锤于 `0x516F0A3`）。
+- **修复死寂时刻（Dead Time）触发后世界速度失效**：在 `ApplyTimeDilationMT` 中每帧直读 `AWorldSettings::TimeDilation (+0x400)`，当死寂时刻等游戏事件将其写回 `1.0f` 时立即自动重施用户设定的世界流速。
+
+## [v1.7.0] - 2026-12-13 — 武器深度改装 · 枪匠与槽位扩容 · 战地升级重置 (`CL-16282`)
+- **新增「武器装备 → 深度改装」二级子页（零新增内联挂钩，全量基线跟踪与 `END` 无损还原）**：
+  - **武器强制附魔元素（`ZWeaponDef::Element +0xB8` & `ElementPower +0xC0`）**：支持为任意枪械自由指定 **火焰 / 冰霜 / 电击 / 酸蚀**（`EZElementTag` 实测枚举 `0..4`），默认自动补足触发率并提供 `1x ~ 10x` 元素威力倍率；
+  - **全自动火控改造（`bAutomatic +0x88` & `FireModes +0x90`）**：半自动、手枪、狙击与三连发武器一键改全自动连发（覆写 `ZFireModeSpec::Mode = Auto (2)` 并清空连发间隔）；
+  - **超级穿甲 · 弹丸倍增 · 无距离衰减**：直写 `PierceTier (+0x68)`、`Pellets (+0x7C, 上限 32)`、`RangeM / FalloffStartM / FalloffMinScale (+0xA4/+0xA8/+0xAC)` 并同步扩容 `MothAmmoDef::PenetrationBudget (+0x50)` 与 `MaxHops (+0x5C)`；
+  - **即时高速弹道 / 零下坠**：支持实弹枪 `MothAmmoDef`（初速倍率 `1x~8x`、100% 速度保留、扩展同步窗口）与抛射榴弹 `ZProjectileSpec`（高速直飞、重力清零），同时自动刷新自瞄/子追弹道缓存确保提前量持续精准；
+  - **武器槽位扩容与快捷切换**：突破 `ZWeaponComponent::MaxCarry (+0xE0)` 携枪上限至最多 **8 槽**，右栏实时展示随身武器栏与 Mark 等级，点击即通过原生 `ZWeaponComponent::ServerSelect (VTable +0x518)` 秒切；
+  - **枪匠工作台强化 & 免费购枪**：支持直写 `ZWeaponComponent::Builds (+0x110)` 将当前武器或全部随身武器一键升级至满级 **`Mark V`**、调用原生 `ZGunsmithComponent::ClientOpen (VTable +0x4F8)` **远程呼出枪匠工作台界面**，以及可逆式「免费购枪 / 零价墙购」。
+- **战地升级进阶管理**：
+  - 「战地升级」页升级为 **`+1 层 / +5 层 / +10 层`** 一行三键快捷叠加；
+  - 新增 **「清空 / 重置全部局内战地升级」**：清零 `UpgradeStacks (+0x5B0)`、`PickedHistory (+0x650)` 与 `TotalPicked (+0x1C0)`，并调用原生 **`ZPlayerMetaComponent::RebuildModStats (0x593C4C0)`** + **`RefreshAndRep (0x59329B0)`** 精准重算属性（保留职业被动与局外永久解锁）。
+
+## [v1.6.0] - 2026-12-12 — 战术视觉增强 · 传送书签 · 吸怪时间缩放 · 队友支援面板 (`CL-16282`)
+- **战斗视觉与自瞄升级（零新增内联挂钩）**：
+  - **真可见性检测（`AController::LineOfSightTo` VTable `+0x7C0`）**：游戏主线程节流调用原生视线射线，敌人 ESP 墙后自动切换遮挡色，自瞄与子弹追踪新增「仅锁可见目标」独立开关；
+  - **11 部位骨架与弱点环**：基于 `CL-16282` 实测 `EZBodyPart` 枚举（`Torso / Head / ArmL&R / ForearmL&R / ThighL&R / ShinL&R / Pelvis`）实时绘制全身骨骼与头部弱点环，自动过滤 `> 140cm` 断肢防止拉线；
+  - **新增「战术 HUD」二级子页**：提供独立**屏幕外敌人方向预警箭头**（可调箭环半径，Boss 金色 / `12m` 内近距敌人红色提示）、**自定义战术准星**（锁敌变色）、**锁定目标信息条 + 弹道提前点菱形标记**，以及房主/客机通用的**独立队友 ESP 透视**（含方框、血条、距离与倒地求救红色高亮）；
+  - **自瞄 / 子追 4 档目标优先级**：在「准星 / 距离」基础上新增 **「Boss 优先」** 与 **「残血优先」**；
+  - **19 色分页取色器**：新增骨架、屏外预警箭、战术准星、队友与倒地求救 5 项自定义颜色，颜色列表自动 2 页分页。
+- **位移、传送与世界交互**：
+  - **超级跳 · 低重力 · 无限冲刺耐力**：接入 `JumpZVelocity (+0x1B8)`、`GravityScale (+0x1B0)` 与 `ZCharacterMovementComponent` 实时冲刺耐力（`+0xFE0 / +0x1015 / +0x1018 / +0x1128`），清除力竭锁定并支持重置/`END` 卸载无损还原；
+  - **新增「传送与书签」二级子页**：基于原生 `AActor::TeleportTo (VTable +0x5F8)` 与 `UKismetSystemLibrary::LineTraceSingle (0x39FF5E0)`，支持一键传送至最近的枪匠工作台 / 未搜刮暗格 / 空投箱 / 黑市 / 发电机、**准星瞬移闪现 (Blink)**（自动沿撞击法线回退防卡墙）以及 **4 槽位自定义坐标书签**；
+  - **吸怪聚怪（Vacuum）**：在「敌人属性」右栏新增可调距离螺旋聚怪（可选含 Boss），防止堆叠卡物理；
+  - **世界时间缩放 & 战地补给磁吸**：接入原生 `UWorld::GetWorldSettings (0x4005020)` + `AWorldSettings::SetTimeDilation (VTable +0x7A0)` 实现 `0.15x ~ 3.00x` 子弹时间/加速，并支持自动将场上 `ZSupplyDrop` 吸至脚下拾取；
+  - **新增 4 组全局自定义快捷键**：准星瞬移、吸怪开关、时间缩放开关、当前书签回传均支持菜单关闭状态下随时触发。
+- **联机队友支援面板**：
+  - 升级「联机整活 → 玩家列表」为双栏交互面板，直读 `APlayerState::PawnPrivate (+0x340)` 实时坐标与距离，房主可对选中队友一键执行**远程满血复活**、**赠送 +10,000 点数**、**传送至队友身边**、**拉队友到前方**及**一键拉全部队友到身边**。
+
 ## [v1.5.5] - 2026-12-12 — 适配 Steam 更新 (`CL-16282` / BuildID `27313529`)
 - **全量 RVA 与内联挂钩入口重定位**：针对 `DEAD SECTOR Demo` Steam 更新 `++Milo+milo_main-CL-16282`（BuildID `27313529`，`155,212,288 B`），实机反射 + 反汇编重定位全部 6 项全局 RVA（`GNamesBlocks 0x8C8C2D0`、`GObjects 0x8D5A720`、`GWorld 0x8EE8208`、`ProcessEvent 0x12A4D60`、`CheatShippingFlag 0x8F2FBC4`、`GIgnoreAbilitySystemCooldowns 0x8F12870`）及全部 34 项原生函数 RVA。
 - **挂钩序言与补给召唤适配**：
