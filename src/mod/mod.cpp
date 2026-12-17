@@ -15,6 +15,11 @@
 
 using namespace ds_mod;
 
+static void ClearMenuBinding() {
+    g_bindAimKey = g_bindBtKey = g_bindRefillKey = g_bindTpKey = false;
+    g_bindBlinkKey = g_bindVacuumKey = g_bindTimeScaleKey = g_bindBookmarkKey = false;
+}
+
 static HMODULE g_self = nullptr;
 static HWND    g_ov   = nullptr;
 static HWND    g_game = nullptr;
@@ -134,7 +139,7 @@ static void DrawMenu(Graphics& g, int w, int h) {
         liveEnemyCnt = (int)g_enemySnap.size();
     }
     wchar_t vbuf[64];
-    swprintf(vbuf, 64, T(L"v1.8.0 UE5  |  目标 %d", L"v1.8.0 UE5  |  目標 %d", L"v1.8.0 UE5  |  Targets %d"), liveEnemyCnt);
+    swprintf(vbuf, 64, T(L"v1.8.1 UE5  |  目标 %d", L"v1.8.1 UE5  |  目標 %d", L"v1.8.1 UE5  |  Targets %d"), liveEnemyCnt);
     Text(g, vbuf, RectF(x + mw - 256, y + 6, 232, 50), TextC(), g_fontSB, false, true);
 
     // Header drag trigger (explicitly excluding language capsule)
@@ -219,9 +224,8 @@ static void DrawMenu(Graphics& g, int w, int h) {
             g_mainCat = i;
             g_tab = kNav[g_mainCat].subs[g_catSub[g_mainCat]].pageId;
             g_sel = -1;
-            g_bindAimKey = g_bindBtKey = g_bindRefillKey = g_bindTpKey = false;
-            g_bindBlinkKey = g_bindVacuumKey = g_bindTimeScaleKey = g_bindBookmarkKey = false;
-            g_colorDragMode = 0; CancelNumericEdit();
+            ClearMenuBinding();
+            g_colorDragMode = 0; CommitNumericEdit();
         }
     }
 
@@ -249,7 +253,7 @@ static void DrawMenu(Graphics& g, int w, int h) {
             if (Clicked(curX, subY, tw, subH)) {
                 g_catSub[g_mainCat] = i;
                 g_tab = cat.subs[i].pageId;
-                g_sel = -1; g_colorDragMode = 0; CancelNumericEdit();
+                g_sel = -1; ClearMenuBinding(); g_colorDragMode = 0; CommitNumericEdit();
             }
             curX += tw + 10.f;
         }
@@ -513,7 +517,7 @@ static DWORD WINAPI WorkerThread(LPVOID) {
         int kIns = (sIns & 0x8000) != 0;
         if ((kIns && !g_hotkeyPrev[VK_INSERT]) || ((sIns & 1) && !kIns && !g_hotkeyPrev[VK_INSERT])) {
             g_menuOpen = !g_menuOpen;
-            if (!g_menuOpen) { CommitNumericEdit(); g_menuDragging = false; }
+            if (!g_menuOpen) { ClearMenuBinding(); CommitNumericEdit(); g_menuDragging = false; g_colorDragMode = 0; }
             g_clickLatch = false; g_dragRow = -1;
             memset(g_keyLatch, 0, sizeof(g_keyLatch));
         }
@@ -570,8 +574,7 @@ static DWORD WINAPI WorkerThread(LPVOID) {
                             if (g_bindTimeScaleKey) C.timeScaleKey = assign;
                             if (g_bindBookmarkKey)  C.bookmarkKey  = assign;
                         }
-                        g_bindAimKey = g_bindBtKey = g_bindRefillKey = g_bindTpKey = false;
-                        g_bindBlinkKey = g_bindVacuumKey = g_bindTimeScaleKey = g_bindBookmarkKey = false;
+                        ClearMenuBinding();
                         g_hotkeyPrev[vk] = 1;
                         forceRender = true;
                         break;
@@ -592,7 +595,8 @@ static DWORD WINAPI WorkerThread(LPVOID) {
                 }
                 if ((edge(VK_OEM_PERIOD) || edge(VK_DECIMAL)) && g_editBuf.find('.') == std::string::npos && g_editBuf.size() < 12) { g_editBuf.push_back('.'); ApplyLiveNumericBuf(); forceRender = true; }
                 if (edge(VK_BACK) && !g_editBuf.empty()) { g_editBuf.pop_back(); ApplyLiveNumericBuf(); forceRender = true; }
-                if (edge(VK_RETURN) || edge(VK_ESCAPE)) { CommitNumericEdit(); forceRender = true; }
+                if (edge(VK_ESCAPE)) { CancelNumericEdit(); forceRender = true; }
+                else if (edge(VK_RETURN)) { CommitNumericEdit(); forceRender = true; }
             }
         }
 

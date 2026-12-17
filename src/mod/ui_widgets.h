@@ -65,6 +65,7 @@ inline bool  g_bindBookmarkKey = false;
 inline float*      g_editFloatPtr = nullptr;
 inline float       g_editLo = 0.1f, g_editHi = 9999999.f;
 inline std::string g_editBuf;
+inline float g_editOriginal = 0.f;
 
 inline const wchar_t* g_tooltipText = nullptr;
 inline float          g_tooltipX = 0.f, g_tooltipY = 0.f;
@@ -244,22 +245,28 @@ inline int RegisterRow(int kind, bool* b, float* f, float lo, float hi) {
     return idx;
 }
 
-inline void ApplyLiveNumericBuf() {
-    if (!g_editFloatPtr || g_editBuf.empty()) return;
+inline bool ApplyLiveNumericBuf() {
+    if (!g_editFloatPtr || g_editBuf.empty()) return false;
     char* endp = nullptr;
     float nv = strtof(g_editBuf.c_str(), &endp);
-    if (endp != g_editBuf.c_str() && std::isfinite(nv)) {
+    if (endp != g_editBuf.c_str() && !*endp && std::isfinite(nv)) {
         if (nv < g_editLo) nv = g_editLo;
         if (nv > g_editHi) nv = g_editHi;
         *g_editFloatPtr = nv;
+        return true;
     }
+    return false;
 }
-inline void CommitNumericEdit() {
-    ApplyLiveNumericBuf();
+inline void CancelNumericEdit() {
+    if (g_editFloatPtr) *g_editFloatPtr = g_editOriginal;
     g_editFloatPtr = nullptr;
     g_editBuf.clear();
 }
-inline void CancelNumericEdit() { g_editFloatPtr = nullptr; g_editBuf.clear(); }
+inline void CommitNumericEdit() {
+    if (!ApplyLiveNumericBuf()) { CancelNumericEdit(); return; }
+    g_editFloatPtr = nullptr;
+    g_editBuf.clear();
+}
 
 inline std::wstring VkDisplayName(int vk) {
     if (vk <= 0) return T(L"未绑定", L"未綁定", L"None");
@@ -357,7 +364,7 @@ inline void NumericInputReset(Graphics& g, float x, float y, float w, const wcha
         if (editing) CommitNumericEdit();
         else {
             CommitNumericEdit();
-            g_editFloatPtr = v; g_editLo = editLo; g_editHi = editHi;
+            g_editOriginal = *v; g_editFloatPtr = v; g_editLo = editLo; g_editHi = editHi;
             char tmp[32];
             if (*v >= 100.f) snprintf(tmp, sizeof(tmp), "%.0f", *v);
             else snprintf(tmp, sizeof(tmp), "%.2f", *v);

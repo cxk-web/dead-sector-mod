@@ -2,6 +2,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <cstdio>
+#include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <cstdlib>
 #include <string>
@@ -369,55 +371,129 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
     return tbl;
 }
 
-inline bool SaveConfig() {
-    std::wstring p = ConfigPath();
-    FILE* f = _wfopen(p.c_str(), L"w");
-    if (!f) return false;
-    fprintf(f, "[DeadSectorMod]\n");
-    for (const auto& e : GetCfgTable()) {
-        if (e.kind == CF_BOOL) fprintf(f, "%s=%d\n", e.key, *(bool*)e.ptr ? 1 : 0);
-        else if (e.kind == CF_INT) fprintf(f, "%s=%d\n", e.key, *(int*)e.ptr);
-        else if (e.kind == CF_HEX) fprintf(f, "%s=%06X\n", e.key, (*(int*)e.ptr) & 0xFFFFFF);
-        else fprintf(f, "%s=%.4f\n", e.key, *(float*)e.ptr);
-    }
-    fclose(f);
-    return true;
-}
-
-inline bool LoadConfig() {
-    std::wstring p = ConfigPath();
-    FILE* f = _wfopen(p.c_str(), L"r");
-    if (!f) return false;
+enum class ConfigRead { Loaded, Missing, Invalid, Error };
+inline ConfigRead ReadConfigFile(const wchar_t* path, bool validateOnly) {
+    FILE* f = _wfopen(path, L"rb");
+    if (!f) return errno == ENOENT ? ConfigRead::Missing : ConfigRead::Error;
+    // Field pointers refer to live settings. Defer every assignment until EOF.
+    struct Change { const CfgEntry* field; double value; };
+    std::vector<Change> pending;
+    bool valid = true;
+    bool firstLine = true, marked = false, complete = false;
+    std::vector<const void*> seen;
     char line[256];
-    const auto& tbl = GetCfgTable();
-    while (fgets(line, sizeof(line), f)) {
-        char* eq = strchr(line, '=');
-        if (!eq) continue;
-        *eq = 0;
+    for (int ch = fgetc(f); valid && ch != EOF; ch = fgetc(f)) {
+        size_t n = 0;
+        while (ch != EOF && ch != '\n') {
+            if (!ch || n == sizeof(line) - 1) { valid = false; break; }
+            line[n++] = (char)ch;
+            ch = fgetc(f);
+        }
+        if (!valid) break;
+        line[n] = 0;
+        char* key = line;
+        if (firstLine && n >= 3 && !memcmp(line, "\xEF\xBB\xBF", 3)) key += 3;
+        firstLine = false;
+        while (n > (size_t)(key - line) && strchr(" \t\r", line[n-1])) line[--n] = 0;
+        key += strspn(key, " \t\r");
+        if (!*key) continue;
+        if (!strcmp(key, ";format=1")) {
+            if (marked || !pending.empty()) { valid = false; break; }
+            marked = true;
+            continue;
+        }
+        if (!strcmp(key, ";complete")) {
+            if (!marked || complete) { valid = false; break; }
+            complete = true;
+            continue;
+        }
+        if (*key == ';' || *key == '#') continue;
+        // Only blank lines and comments may follow the end marker.
+        if (complete) { valid = false; break; }
+        if (!strcmp(key, "[DeadSectorMod]")) continue;
+        char* eq = strchr(key, '=');
+        if (!eq || eq == key) { valid = false; break; }
         char* val = eq + 1;
-        while (*val == ' ' || *val == '\t') ++val;
-        for (const auto& e : tbl) {
-            if (strcmp(line, e.key) == 0) {
-                if (e.kind == CF_BOOL) *(bool*)e.ptr = (atoi(val) != 0);
-                else if (e.kind == CF_INT) {
-                    int v = atoi(val);
-                    *(int*)e.ptr = std::max((int)e.lo, std::min((int)e.hi, v));
-                } else if (e.kind == CF_HEX) {
-                    *(int*)e.ptr = (int)(strtoul(val, nullptr, 16) & 0xFFFFFFu);
-                } else {
-                    float v = (float)atof(val);
-                    *(float*)e.ptr = std::max(e.lo, std::min(e.hi, v));
-                }
+        while (eq > key && (eq[-1] == ' ' || eq[-1] == '\t')) --eq;
+        *eq = 0;
+        for (const auto& e : GetCfgTable()) {
+            if (strcmp(key, e.key)) continue; // tolerate newer keys
+            char* tail = nullptr;
+            errno = 0;
+            double value = e.kind == CF_FLOAT ? strtof(val, &tail)
+                                              : (double)strtol(val, &tail, e.kind == CF_HEX ? 16 : 10);
+            if (errno || tail == val || *tail || !std::isfinite(value) ||
+                (e.kind == CF_BOOL && value != 0 && value != 1) ||
+                (e.kind == CF_HEX && (value < 0 || value > 0xFFFFFF))) {
+                valid = false;
                 break;
             }
+            if (std::find(seen.begin(), seen.end(), &e) == seen.end()) seen.push_back(&e);
+            pending.push_back({&e, (std::max)((double)e.lo, (std::min)((double)e.hi, value))});
+            break;
         }
     }
-    fclose(f);
+    bool readError = ferror(f) != 0;
+    if (fclose(f) != 0) readError = true;
+    if (readError) return ConfigRead::Error;
+    if (!valid || pending.empty() || (marked && !complete)) return ConfigRead::Invalid;
+    if (validateOnly) return seen.size() == GetCfgTable().size() ? ConfigRead::Loaded : ConfigRead::Invalid;
+    for (const auto& change : pending) {
+        const auto& e = *change.field;
+        if (e.kind == CF_BOOL) *(bool*)e.ptr = change.value != 0;
+        else if (e.kind == CF_FLOAT) *(float*)e.ptr = (float)change.value;
+        else *(int*)e.ptr = (int)change.value;
+    }
+    return ConfigRead::Loaded;
+}
+
+inline ConfigRead LoadConfig() {
+    return ReadConfigFile(ConfigPath().c_str(), false);
+}
+
+inline bool SaveConfig(bool* backupFailed = nullptr) {
+    if (backupFailed) *backupFailed = false;
+    std::wstring dest = ConfigPath();
+    // Keep the previous file intact until the new one has been flushed and closed.
+    wchar_t temp[MAX_PATH]{};
+    auto dir = dest.substr(0, dest.find_last_of(L'\\'));
+    if (!GetTempFileNameW(dir.c_str(), L"cfg", 0, temp)) return false;
+    FILE* f = _wfopen(temp, L"w");
+    bool ok = f != nullptr;
+    if (f) {
+        ok = ok && fprintf(f, ";format=1\n[DeadSectorMod]\n") >= 0;
+        for (const auto& e : GetCfgTable()) {
+            if (e.kind == CF_BOOL) ok = ok && fprintf(f, "%s=%d\n", e.key, *(bool*)e.ptr ? 1 : 0) >= 0;
+            else if (e.kind == CF_INT) ok = ok && fprintf(f, "%s=%d\n", e.key, *(int*)e.ptr) >= 0;
+            else if (e.kind == CF_HEX) ok = ok && fprintf(f, "%s=%06X\n", e.key, (*(int*)e.ptr) & 0xFFFFFF) >= 0;
+            else ok = ok && fprintf(f, "%s=%.4f\n", e.key, *(float*)e.ptr) >= 0;
+        }
+        ok = ok && fprintf(f, ";complete\n") >= 0;
+        if (fclose(f) != 0) ok = false;
+    }
+    // Only complete, parseable files may replace the recovery copy.
+    const std::wstring backup = dest + L".bak";
+    const std::wstring staged = std::wstring(temp) + L".bak";
+    if (ok) ok = (ReadConfigFile(temp, true) == ConfigRead::Loaded);
+    bool rotate = ok && (ReadConfigFile(dest.c_str(), true) == ConfigRead::Loaded);
+    if (rotate) ok = CopyFileW(dest.c_str(), staged.c_str(), TRUE) != FALSE;
+    if (!ok || !MoveFileExW(temp, dest.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(temp);
+        if (rotate && ok) DeleteFileW(staged.c_str());
+        return false;
+    }
+    if (rotate && !MoveFileExW(staged.c_str(), backup.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        // The primary file is already committed. Keep the previous backup intact.
+        DeleteFileW(staged.c_str());
+        if (backupFailed) *backupFailed = true;
+    }
     return true;
 }
 
-inline bool DeleteConfig() {
-    return DeleteFileW(ConfigPath().c_str()) != 0;
+inline DWORD DeleteConfig() {
+    const auto path = ConfigPath();
+    if (DeleteFileW(path.c_str())) return ERROR_SUCCESS;
+    return GetLastError();
 }
 
 inline void ResetConfigDefaults() {

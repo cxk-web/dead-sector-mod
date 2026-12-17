@@ -820,11 +820,19 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         float y = cy + 14.f, x = cx + 14.f, w = lw - 28.f;
         SectionTitle(g, x, y, w, T(L"本地配置文件管理", L"本地設定檔管理", L"Config Management")); y += 38.f;
         if (Button(g, x, y, w, T(L"保存当前配置 (config.ini)", L"儲存目前設定 (config.ini)", L"Save Config (config.ini)"), 42.f)) {
-            ShowToast(SaveConfig() ? T(L"配置已保存", L"設定已儲存", L"Config saved") : T(L"保存失败", L"儲存失敗", L"Save failed"));
+            bool backupFailed = false;
+            if (!SaveConfig(&backupFailed)) ShowToast(T(L"保存失败", L"儲存失敗", L"Save failed"));
+            else if (backupFailed) ShowToast(T(L"配置已保存，备份更新失败", L"設定已儲存，備份更新失敗", L"Saved, but backup update failed"));
+            else ShowToast(T(L"配置已保存", L"設定已儲存", L"Config saved"));
         }
         y += 50.f;
         if (Button(g, x, y, w, T(L"读取已保存配置", L"讀取已儲存設定", L"Load Saved Config"), 42.f)) {
-            ShowToast(LoadConfig() ? T(L"配置已读取", L"設定已讀取", L"Config loaded") : T(L"未找到配置文件", L"未找到設定檔", L"Config file not found"));
+            switch (LoadConfig()) {
+                case ConfigRead::Loaded: ShowToast(T(L"配置已读取", L"設定已讀取", L"Config loaded")); break;
+                case ConfigRead::Missing: ShowToast(T(L"未找到配置文件", L"未找到設定檔", L"Config file not found")); break;
+                case ConfigRead::Invalid: ShowToast(T(L"配置为空或无效，已保留当前设置", L"設定為空或無效，已保留目前設定", L"Empty or invalid config. Settings unchanged.")); break;
+                case ConfigRead::Error: ShowToast(T(L"无法读取配置文件", L"無法讀取設定檔", L"Cannot read config file")); break;
+            }
         }
         y += 50.f;
         if (Button(g, x, y, w, T(L"初始化默认配置（关闭全部开关）", L"初始化預設設定（關閉全部開關）", L"Reset All to Defaults"), 42.f)) {
@@ -833,7 +841,14 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         }
         y += 50.f;
         if (Button(g, x, y, w, T(L"删除本地配置文件", L"刪除本地設定檔", L"Delete Config File"), 42.f)) {
-            ShowToast(DeleteConfig() ? T(L"已删除配置文件", L"已刪除設定檔", L"Config deleted") : T(L"无配置文件可删", L"無設定檔可刪", L"No config to delete"));
+            switch (DeleteConfig()) {
+                case ERROR_SUCCESS: ShowToast(T(L"已删除配置文件", L"已刪除設定檔", L"Config deleted")); break;
+                case ERROR_FILE_NOT_FOUND:
+                case ERROR_PATH_NOT_FOUND: ShowToast(T(L"无配置文件可删", L"無設定檔可刪", L"No config to delete")); break;
+                case ERROR_ACCESS_DENIED: ShowToast(T(L"文件只读或无删除权限", L"檔案唯讀或無刪除權限", L"Read-only file or access denied")); break;
+                case ERROR_SHARING_VIOLATION: ShowToast(T(L"配置文件正在使用", L"設定檔正在使用", L"Config file in use")); break;
+                default: ShowToast(T(L"删除配置失败", L"刪除設定失敗", L"Could not delete config"));
+            }
         }
 
         DrawCardBox(g, rx, cy, rw, 220.f);
