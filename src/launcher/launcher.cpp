@@ -70,12 +70,68 @@ static void EnsureTempDir(wchar_t* outDir, size_t cap) {
     CreateDirectoryW(outDir, nullptr);
 }
 
+static void CleanupOldTempFiles(const wchar_t* dir) {
+    wchar_t self[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const wchar_t* patterns[2] = { L"DeadSectorMod_runner_*.exe", L"DeadSectorMod_*.dll" };
+    for (const wchar_t* pat : patterns) {
+        wchar_t mask[MAX_PATH]{};
+        if (swprintf(mask, MAX_PATH, L"%ls\\%ls", dir, pat) <= 0) continue;
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileW(mask, &fd);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            wchar_t full[MAX_PATH]{};
+            if (swprintf(full, MAX_PATH, L"%ls\\%ls", dir, fd.cFileName) <= 0) continue;
+            if (_wcsicmp(full, self) == 0) continue;
+            DeleteFileW(full); // In-use DLLs/runners fail silently and remain intact
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+}
+
+static bool AppendFmtW(wchar_t* buf, size_t cap, size_t& pos, const wchar_t* fmt, ...) {
+    if (pos >= cap) return false;
+    va_list ap;
+    va_start(ap, fmt);
+    int w = vswprintf(buf + pos, cap - pos, fmt, ap);
+    va_end(ap);
+    if (w < 0 || (size_t)w >= cap - pos) {
+        buf[cap - 1] = L'\0';
+        pos = cap;
+        return false;
+    }
+    pos += (size_t)w;
+    return true;
+}
+
 static bool IsRunningFromTempDir() {
     wchar_t self[MAX_PATH]{}, dir[MAX_PATH]{};
     if (!GetModuleFileNameW(nullptr, self, MAX_PATH)) return false;
     EnsureTempDir(dir, MAX_PATH);
     size_t n = wcslen(dir);
     return n > 0 && _wcsnicmp(self, dir, n) == 0 && (self[n] == L'\\' || self[n] == L'/');
+}
+
+static bool IsDllLoadedInProcess(DWORD pid, const wchar_t* dllPath) {
+    const wchar_t* baseName = wcsrchr(dllPath, L'\\');
+    if (!baseName) baseName = wcsrchr(dllPath, L'/');
+    baseName = baseName ? (baseName + 1) : dllPath;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    MODULEENTRY32W me{}; me.dwSize = sizeof(me);
+    bool found = false;
+    if (Module32FirstW(snap, &me)) {
+        do {
+            if (_wcsicmp(me.szModule, baseName) == 0 || _wcsicmp(me.szExePath, dllPath) == 0) {
+                found = true;
+                break;
+            }
+        } while (Module32NextW(snap, &me));
+    }
+    CloseHandle(snap);
+    return found;
 }
 
 static int InjectDll(DWORD pid, const wchar_t* dllPath, DWORD* outErr) {
@@ -123,38 +179,59 @@ static int InjectDll(DWORD pid, const wchar_t* dllPath, DWORD* outErr) {
         Say("[!] CreateRemoteThread 失败, err=%lu", err);
         return 0;
     }
-    WaitForSingleObject(th, 15000);
+    DWORD waitRes = WaitForSingleObject(th, 15000);
+    if (waitRes != WAIT_OBJECT_0) {
+        // Do NOT free remote path memory while remote LoadLibraryW may still be reading it
+        CloseHandle(th);
+        CloseHandle(hp);
+        Say("[!] LoadLibraryW 等待超时 (wait=%lu)", waitRes);
+        return 0;
+    }
     DWORD code = 0; GetExitCodeThread(th, &code);
     VirtualFreeEx(hp, remote, 0, MEM_RELEASE);
     CloseHandle(th);
     CloseHandle(hp);
-    if (code == 0) {
+    bool loaded = (code != 0) || IsDllLoadedInProcess(pid, dllPath);
+    if (!loaded) {
         Say("[!] LoadLibraryW 返回 0 (路径/架构或依赖异常)");
         return 0;
     }
-    Say("[+] 注入成功! pid=%lu hmod=0x%llx", pid, (unsigned long long)code);
+    Say("[+] 注入成功! pid=%lu hmod_lo=0x%lx", pid, code);
     return 1;
 }
 
-static const char kMarker[] = "DEADSECTORMOD_PAYLOAD_v1";
+static void BuildPayloadMarker(char out[25]) {
+    // Split at runtime so the exact 24-byte marker never appears in stub .rdata
+    static const char kPartA[] = "DEADSECTORMOD_";
+    static const char kPartB[] = "PAYLOAD_v1";
+    memcpy(out, kPartA, 14);
+    memcpy(out + 14, kPartB, 10);
+    out[24] = '\0';
+}
 
 static bool ExtractPayload(const wchar_t* outPath) {
     wchar_t self[MAX_PATH];
     if (!GetModuleFileNameW(nullptr, self, MAX_PATH)) { Say("[!] GetModuleFileName 失败"); return false; }
     HANDLE f = CreateFileW(self, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (f == INVALID_HANDLE_VALUE) { Say("[!] 无法读取自身文件"); return false; }
-    LARGE_INTEGER sz{}; GetFileSizeEx(f, &sz);
-    const DWORD markLen = (DWORD)strlen(kMarker);
+    LARGE_INTEGER sz{};
+    if (!GetFileSizeEx(f, &sz) || sz.QuadPart <= 0 || sz.QuadPart > 256LL * 1024 * 1024) {
+        Say("[!] 读取自身文件大小异常");
+        CloseHandle(f); return false;
+    }
+    char marker[25];
+    BuildPayloadMarker(marker);
+    const DWORD markLen = 24;
     char* buf = (char*)malloc((size_t)sz.QuadPart);
     DWORD got = 0;
-    if (!buf || !ReadFile(f, buf, (DWORD)sz.QuadPart, &got, nullptr)) {
+    if (!buf || !ReadFile(f, buf, (DWORD)sz.QuadPart, &got, nullptr) || got != (DWORD)sz.QuadPart) {
         Say("[!] 读取内置模组失败");
         CloseHandle(f); free(buf); return false;
     }
     CloseHandle(f);
     long long at = -1;
     for (long long i = (long long)got - (long long)markLen - 8; i >= 0; --i) {
-        if (!memcmp(buf + i, kMarker, markLen)) { at = i; break; }
+        if (!memcmp(buf + i, marker, markLen)) { at = i; break; }
     }
     if (at < 0) { Say("[!] 未找到内置模组载荷 (stub 模式)"); free(buf); return false; }
     unsigned long long dllSize = *(unsigned long long*)(buf + at + markLen);
@@ -184,11 +261,12 @@ static bool ReexecFromTemp(const wchar_t* extDll, const wchar_t* launchPath, boo
     swprintf(runner, MAX_PATH, L"%ls\\DeadSectorMod_runner_%lu.exe", dir, GetCurrentProcessId());
     if (!CopyFileW(self, runner, FALSE)) return false;
 
-    wchar_t cmd[2048];
-    int n = swprintf(cmd, 2048, L"\"%ls\" --reexec", runner);
-    if (noPause && n > 0) n += swprintf(cmd + n, 2048 - n, L" --no-pause");
-    if (extDll && n > 0) n += swprintf(cmd + n, 2048 - n, L" --dll \"%ls\"", extDll);
-    if (launchPath && n > 0) n += swprintf(cmd + n, 2048 - n, L" --launch \"%ls\"", launchPath);
+    wchar_t cmd[2048]{};
+    size_t pos = 0;
+    if (!AppendFmtW(cmd, 2048, pos, L"\"%ls\" --reexec", runner)) return false;
+    if (noPause && !AppendFmtW(cmd, 2048, pos, L" --no-pause")) return false;
+    if (extDll && !AppendFmtW(cmd, 2048, pos, L" --dll \"%ls\"", extDll)) return false;
+    if (launchPath && !AppendFmtW(cmd, 2048, pos, L" --launch \"%ls\"", launchPath)) return false;
 
     STARTUPINFOW si{}; si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
@@ -203,11 +281,12 @@ static bool ReexecFromTemp(const wchar_t* extDll, const wchar_t* launchPath, boo
 static bool ElevateSelf(const wchar_t* extDll, const wchar_t* launchPath, bool noPause, DWORD* outExit) {
     wchar_t self[MAX_PATH];
     if (!GetModuleFileNameW(nullptr, self, MAX_PATH)) return false;
-    wchar_t params[2048];
-    int n = swprintf(params, 2048, L"--reexec --elevated");
-    if (noPause && n > 0) n += swprintf(params + n, 2048 - n, L" --no-pause");
-    if (extDll && n > 0) n += swprintf(params + n, 2048 - n, L" --dll \"%ls\"", extDll);
-    if (launchPath && n > 0) n += swprintf(params + n, 2048 - n, L" --launch \"%ls\"", launchPath);
+    wchar_t params[2048]{};
+    size_t pos = 0;
+    if (!AppendFmtW(params, 2048, pos, L"--reexec --elevated")) return false;
+    if (noPause && !AppendFmtW(params, 2048, pos, L" --no-pause")) return false;
+    if (extDll && !AppendFmtW(params, 2048, pos, L" --dll \"%ls\"", extDll)) return false;
+    if (launchPath && !AppendFmtW(params, 2048, pos, L" --launch \"%ls\"", launchPath)) return false;
 
     SHELLEXECUTEINFOW sei{};
     sei.cbSize = sizeof(sei);
@@ -301,6 +380,7 @@ int wmain(int argc, wchar_t** argv) {
         wcsncpy(dllPath, externalDll, MAX_PATH - 1); dllPath[MAX_PATH - 1] = 0;
     } else {
         wchar_t dir[MAX_PATH]; EnsureTempDir(dir, MAX_PATH);
+        CleanupOldTempFiles(dir);
         swprintf(dllPath, MAX_PATH, L"%ls\\DeadSectorMod_%lu.dll", dir, GetTickCount());
         if (!ExtractPayload(dllPath)) return Finish(1, noPause);
     }

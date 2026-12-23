@@ -71,6 +71,11 @@ inline bool  g_prevInfAmmo = false;
 inline bool  g_prevFly = false;
 inline bool  g_prevNoclip = false;
 inline bool  g_prevTP = false;
+inline ue5::Vec3 g_baseCamRelLoc{ 0.0, 0.0, 64.0 };
+inline bool  g_hasBaseCamLoc = false;
+inline float g_baseCamFov = -1.f;
+inline uintptr_t g_lastWorldPtr = 0;
+inline uintptr_t g_lastCharPtr = 0;
 inline bool  g_prevTimeActive = false;
 inline float g_prevTimeVal = 1.f;
 
@@ -82,7 +87,7 @@ struct TeleportBookmark {
 };
 inline std::mutex       g_bmMtx;
 inline TeleportBookmark g_bookmarks[4]{};
-inline int              g_activeBookmark = 0;
+inline std::atomic<int> g_activeBookmark{0};
 inline std::atomic<uint64_t>  g_mtTickCount{0};
 inline std::atomic<bool>      g_unloadRestoreDone{false};
 inline std::atomic<bool>      g_wantUnloadRestore{false};
@@ -393,6 +398,50 @@ inline void RefillAmmoMT(uintptr_t localChar, bool mag, bool reserve) {
     }
 }
 
+inline void RestoreWeaponDefBaseline(uintptr_t def, const WeaponBaseline& b) {
+    if (!ue5::IsLiveUObject(def) || !ue5::CanRead(def, ds::kWepDefPrice + 8)) return;
+    ue5::SafeWrite<float>(def + ds::kWepDefDamage,          b.damage);
+    ue5::SafeWrite<float>(def + ds::kWepDefRpm,             b.rpm);
+    ue5::SafeWrite<float>(def + ds::kWepDefReloadSeconds,   b.reloadSec);
+    ue5::SafeWrite<float>(def + ds::kWepDefSpreadRad,       b.spreadRad);
+    ue5::SafeWrite<float>(def + ds::kWepDefAdsSpreadScale,  b.adsSpread);
+    ue5::SafeWrite<float>(def + ds::kWepDefRecoilRad,       b.recoilRad);
+    ue5::SafeWrite<uint8_t>(def + ds::kWepDefElement,       b.element);
+    ue5::SafeWrite<float>(def + ds::kWepDefElementChance,   b.elemChance);
+    ue5::SafeWrite<float>(def + ds::kWepDefElementPower,    b.elemPower);
+    ue5::SafeWrite<uint8_t>(def + ds::kWepDefAutomatic,     b.bAutomatic);
+    ue5::SafeWrite<int32_t>(def + ds::kWepDefPierceTier,    b.pierceTier);
+    ue5::SafeWrite<int32_t>(def + ds::kWepDefLivingPierce,  b.livingPierce);
+    ue5::SafeWrite<int32_t>(def + ds::kWepDefMuzzleEnergyJ, b.muzzleEnergyJ);
+    ue5::SafeWrite<int32_t>(def + ds::kWepDefPellets,       b.pellets);
+    ue5::SafeWrite<float>(def + ds::kWepDefRangeM,          b.rangeM);
+    ue5::SafeWrite<float>(def + ds::kWepDefFalloffStartM,   b.falloffStartM);
+    ue5::SafeWrite<float>(def + ds::kWepDefFalloffMinScale, b.falloffMinScale);
+    ue5::SafeWrite<float>(def + ds::kWepDefProjSpeed,       b.projSpeed);
+    ue5::SafeWrite<float>(def + ds::kWepDefProjGravity,     b.projGravity);
+    uintptr_t fmPtr = ue5::SafeRead<uintptr_t>(def + ds::kWepDefFireModes);
+    int32_t   fmCnt = ue5::SafeRead<int32_t>(def + ds::kWepDefFireModes + 8);
+    if (fmPtr && fmCnt > 0) {
+        int n = std::min(fmCnt, (int)b.fireModes.size());
+        for (int fi = 0; fi < n; ++fi) {
+            uintptr_t eAddr = fmPtr + (uintptr_t)fi * 0x10;
+            if (!ue5::CanRead(eAddr, 0x10)) break;
+            ue5::SafeWrite<uint8_t>(eAddr + 0x00, b.fireModes[fi].mode);
+            ue5::SafeWrite<int32_t>(eAddr + 0x04, b.fireModes[fi].burstCount);
+            ue5::SafeWrite<float>(eAddr + 0x0C,   b.fireModes[fi].burstCooldown);
+        }
+    }
+}
+
+inline void RestoreAmmoDefBaseline(uintptr_t ammo, const AmmoDefBaseline& ab) {
+    if (!ue5::CanRead(ammo, ds::kAmmoDefMaxHops + 4)) return;
+    ue5::SafeWrite<float>(ammo + ds::kAmmoDefMuzzleVel,    ab.muzzleVel);
+    ue5::SafeWrite<float>(ammo + ds::kAmmoDefRetained100m, ab.ret100);
+    ue5::SafeWrite<float>(ammo + ds::kAmmoDefSyncWindow,   ab.syncWin);
+    ue5::SafeWrite<float>(ammo + ds::kAmmoDefPenBudget,    ab.penBudget);
+    ue5::SafeWrite<int32_t>(ammo + ds::kAmmoDefMaxHops,    ab.maxHops);
+}
+
 // ---- Weapon Tuning & v1.7 Deep Mods (with full baseline tracking & clean unload restore) ----
 inline void ApplyWeaponTuningMT(uintptr_t localChar, bool forceRestore = false) {
     // 1) Free Shop / WallBuy Weapon Prices across all loaded ZWeaponDef assets
@@ -426,6 +475,27 @@ inline void ApplyWeaponTuningMT(uintptr_t localChar, bool forceRestore = false) 
         }
     }
 
+    if (forceRestore) {
+        // Restore EVERY modified ZWeaponDef and MothAmmoDef, even swapped-out or dropped weapons!
+        for (const auto& kv : g_wepBase) RestoreWeaponDefBaseline(kv.first, kv.second);
+        g_wepBase.clear();
+        for (const auto& kv : g_ammoBase) RestoreAmmoDefBaseline(kv.first, kv.second);
+        g_ammoBase.clear();
+        g_prevInstantBall = false;
+        g_prevBulletSpdMul = 1.f;
+        {
+            std::lock_guard<std::mutex> lk(g_balMtx);
+            g_wepBalCache.clear();
+        }
+        if (localChar && ue5::IsLiveUObject(localChar)) {
+            uintptr_t wcomp = ue5::SafeRead<uintptr_t>(localChar + ds::kCharWeaponComp);
+            if (ue5::CanRead(wcomp, ds::kWepCompCurrentSlot + 4) && g_baseMaxCarry > 0) {
+                ue5::SafeWrite<int32_t>(wcomp + ds::kWepCompMaxCarry, g_baseMaxCarry);
+            }
+        }
+        return;
+    }
+
     if (!localChar || !ue5::IsLiveUObject(localChar)) return;
     uintptr_t wcomp = ue5::SafeRead<uintptr_t>(localChar + ds::kCharWeaponComp);
     if (!ue5::CanRead(wcomp, ds::kWepCompCurrentSlot + 4)) return;
@@ -437,7 +507,7 @@ inline void ApplyWeaponTuningMT(uintptr_t localChar, bool forceRestore = false) 
             if (curMax >= 1 && curMax <= 12) g_baseMaxCarry = curMax;
             else g_baseMaxCarry = 2;
         }
-        if (forceRestore || C.wepMaxCarry <= 0) {
+        if (C.wepMaxCarry <= 0) {
             if (g_baseMaxCarry > 0) ue5::SafeWrite<int32_t>(wcomp + ds::kWepCompMaxCarry, g_baseMaxCarry);
         } else {
             int32_t wantSlots = std::max(g_baseMaxCarry, std::min(8, C.wepMaxCarry));
@@ -446,9 +516,9 @@ inline void ApplyWeaponTuningMT(uintptr_t localChar, bool forceRestore = false) 
     }
 
     // Invalidate Aimbot/BT ballistics cache whenever ballistic tuning changes so lead prediction stays exact!
-    if (forceRestore || C.wepInstantBall != g_prevInstantBall || fabsf(C.wepBulletSpdMul - g_prevBulletSpdMul) > 0.01f) {
-        g_prevInstantBall  = !forceRestore && C.wepInstantBall;
-        g_prevBulletSpdMul = forceRestore ? 1.f : C.wepBulletSpdMul;
+    if (C.wepInstantBall != g_prevInstantBall || fabsf(C.wepBulletSpdMul - g_prevBulletSpdMul) > 0.01f) {
+        g_prevInstantBall  = C.wepInstantBall;
+        g_prevBulletSpdMul = C.wepBulletSpdMul;
         std::lock_guard<std::mutex> lk(g_balMtx);
         g_wepBalCache.clear();
     }
@@ -457,9 +527,18 @@ inline void ApplyWeaponTuningMT(uintptr_t localChar, bool forceRestore = false) 
     int32_t   loadCnt = ue5::SafeRead<int32_t>(wcomp + ds::kWepCompLoadout + 8);
     if (!loadPtr || loadCnt <= 0 || loadCnt > 12) return;
 
+    std::vector<uintptr_t> activeDefs;
+    activeDefs.reserve((size_t)loadCnt);
+    bool needAmmoMod = (C.wepInstantBall || C.wepBulletSpdMul > 1.02f || C.wepPierceBonus > 0);
+    if (!needAmmoMod && !g_ammoBase.empty()) {
+        for (const auto& kv : g_ammoBase) RestoreAmmoDefBaseline(kv.first, kv.second);
+        g_ammoBase.clear();
+    }
+
     for (int i = 0; i < loadCnt; ++i) {
         uintptr_t def = ue5::SafeRead<uintptr_t>(loadPtr + (uintptr_t)i * 8);
         if (!ue5::CanRead(def, ds::kWepDefPrice + 8)) continue;
+        activeDefs.push_back(def);
 
         auto it = g_wepBase.find(def);
         if (it == g_wepBase.end()) {
@@ -506,141 +585,106 @@ inline void ApplyWeaponTuningMT(uintptr_t localChar, bool forceRestore = false) 
         int32_t   fmCnt = ue5::SafeRead<int32_t>(def + ds::kWepDefFireModes + 8);
         uint8_t   fireModel = ue5::SafeRead<uint8_t>(def + ds::kWepDefFireModel);
 
-        if (forceRestore) {
-            ue5::SafeWrite<float>(def + ds::kWepDefDamage,          b.damage);
-            ue5::SafeWrite<float>(def + ds::kWepDefRpm,             b.rpm);
-            ue5::SafeWrite<float>(def + ds::kWepDefReloadSeconds,   b.reloadSec);
-            ue5::SafeWrite<float>(def + ds::kWepDefSpreadRad,       b.spreadRad);
-            ue5::SafeWrite<float>(def + ds::kWepDefAdsSpreadScale,  b.adsSpread);
-            ue5::SafeWrite<float>(def + ds::kWepDefRecoilRad,       b.recoilRad);
-            ue5::SafeWrite<uint8_t>(def + ds::kWepDefElement,       b.element);
-            ue5::SafeWrite<float>(def + ds::kWepDefElementChance,   b.elemChance);
-            ue5::SafeWrite<float>(def + ds::kWepDefElementPower,    b.elemPower);
-            ue5::SafeWrite<uint8_t>(def + ds::kWepDefAutomatic,     b.bAutomatic);
-            ue5::SafeWrite<int32_t>(def + ds::kWepDefPierceTier,    b.pierceTier);
-            ue5::SafeWrite<int32_t>(def + ds::kWepDefLivingPierce,  b.livingPierce);
-            ue5::SafeWrite<int32_t>(def + ds::kWepDefMuzzleEnergyJ, b.muzzleEnergyJ);
-            ue5::SafeWrite<int32_t>(def + ds::kWepDefPellets,       b.pellets);
-            ue5::SafeWrite<float>(def + ds::kWepDefRangeM,          b.rangeM);
-            ue5::SafeWrite<float>(def + ds::kWepDefFalloffStartM,   b.falloffStartM);
-            ue5::SafeWrite<float>(def + ds::kWepDefFalloffMinScale, b.falloffMinScale);
-            ue5::SafeWrite<float>(def + ds::kWepDefProjSpeed,       b.projSpeed);
-            ue5::SafeWrite<float>(def + ds::kWepDefProjGravity,     b.projGravity);
-            if (fmPtr && fmCnt > 0) {
-                int n = std::min(fmCnt, (int)b.fireModes.size());
-                for (int fi = 0; fi < n; ++fi) {
-                    uintptr_t eAddr = fmPtr + (uintptr_t)fi * 0x10;
+        ue5::SafeWrite<float>(def + ds::kWepDefDamage,        b.damage * C.wepDamageMul);
+        ue5::SafeWrite<float>(def + ds::kWepDefRpm,           b.rpm * C.wepRpmMul);
+        ue5::SafeWrite<float>(def + ds::kWepDefReloadSeconds, b.reloadSec / std::max(0.2f, C.wepReloadMul));
+        ue5::SafeWrite<float>(def + ds::kWepDefSpreadRad,     C.noSpread ? 0.f : b.spreadRad);
+        ue5::SafeWrite<float>(def + ds::kWepDefAdsSpreadScale,C.noSpread ? 0.f : b.adsSpread);
+        ue5::SafeWrite<float>(def + ds::kWepDefRecoilRad,     C.noRecoil ? 0.f : b.recoilRad);
+
+        // Force Element Enchant (0=Vanilla, 1=Fire, 2=Frost, 3=Shock, 4=Acid) + Power Mul
+        uint8_t wantElem = (C.wepForceElement >= 1 && C.wepForceElement <= 4) ? (uint8_t)C.wepForceElement : b.element;
+        ue5::SafeWrite<uint8_t>(def + ds::kWepDefElement, wantElem);
+        if (C.elemChance >= 0.f) {
+            ue5::SafeWrite<float>(def + ds::kWepDefElementChance, C.elemChance * 0.01f);
+        } else if (C.wepForceElement >= 1) {
+            ue5::SafeWrite<float>(def + ds::kWepDefElementChance, std::max(b.elemChance, 1.f));
+        } else {
+            ue5::SafeWrite<float>(def + ds::kWepDefElementChance, b.elemChance);
+        }
+        float basePow = (b.elemPower > 0.05f) ? b.elemPower : 1.f;
+        ue5::SafeWrite<float>(def + ds::kWepDefElementPower, basePow * C.wepElemPowerMul);
+
+        // Full-Auto Fire Control Conversion
+        ue5::SafeWrite<uint8_t>(def + ds::kWepDefAutomatic, C.wepFullAuto ? 1 : b.bAutomatic);
+        if (fmPtr && fmCnt > 0) {
+            int n = std::min(fmCnt, (int)b.fireModes.size());
+            for (int fi = 0; fi < n; ++fi) {
+                uintptr_t eAddr = fmPtr + (uintptr_t)fi * 0x10;
+                if (C.wepFullAuto) {
+                    ue5::SafeWrite<uint8_t>(eAddr + 0x00, 2); // EZFireMode::Auto
+                    ue5::SafeWrite<int32_t>(eAddr + 0x04, 1);
+                    ue5::SafeWrite<float>(eAddr + 0x0C,   0.f);
+                } else {
                     ue5::SafeWrite<uint8_t>(eAddr + 0x00, b.fireModes[fi].mode);
                     ue5::SafeWrite<int32_t>(eAddr + 0x04, b.fireModes[fi].burstCount);
                     ue5::SafeWrite<float>(eAddr + 0x0C,   b.fireModes[fi].burstCooldown);
                 }
             }
+        }
+
+        // Living-Target Penetration (+0x1E0, verified 0x5B46525) + Armor/Cover Pierce (+0x68 & MuzzleEnergyJ +0x6C)
+        // + Pellet Multiplier (1..20x, clamped to engine ray cap 62 verified at 0x516F0A3!)
+        ue5::SafeWrite<int32_t>(def + ds::kWepDefLivingPierce,  b.livingPierce + C.wepPierceBonus);
+        ue5::SafeWrite<int32_t>(def + ds::kWepDefPierceTier,    (C.wepPierceBonus > 0) ? std::max(3, b.pierceTier + C.wepPierceBonus) : b.pierceTier);
+        ue5::SafeWrite<int32_t>(def + ds::kWepDefMuzzleEnergyJ, (C.wepPierceBonus > 0) ? std::max(b.muzzleEnergyJ, b.muzzleEnergyJ * (1 + C.wepPierceBonus)) : b.muzzleEnergyJ);
+        int32_t basePel = std::max(1, b.pellets);
+        int32_t wantPel = (C.wepPelletMul > 1) ? std::min(62, basePel * C.wepPelletMul) : b.pellets;
+        ue5::SafeWrite<int32_t>(def + ds::kWepDefPellets, wantPel);
+
+        // Zero Damage Falloff
+        if (C.wepNoFalloff) {
+            ue5::SafeWrite<float>(def + ds::kWepDefRangeM,          std::max(b.rangeM, 600.f));
+            ue5::SafeWrite<float>(def + ds::kWepDefFalloffStartM,   std::max(b.falloffStartM, 600.f));
+            ue5::SafeWrite<float>(def + ds::kWepDefFalloffMinScale, 1.f);
         } else {
-            ue5::SafeWrite<float>(def + ds::kWepDefDamage,        b.damage * C.wepDamageMul);
-            ue5::SafeWrite<float>(def + ds::kWepDefRpm,           b.rpm * C.wepRpmMul);
-            ue5::SafeWrite<float>(def + ds::kWepDefReloadSeconds, b.reloadSec / std::max(0.2f, C.wepReloadMul));
-            ue5::SafeWrite<float>(def + ds::kWepDefSpreadRad,     C.noSpread ? 0.f : b.spreadRad);
-            ue5::SafeWrite<float>(def + ds::kWepDefAdsSpreadScale,C.noSpread ? 0.f : b.adsSpread);
-            ue5::SafeWrite<float>(def + ds::kWepDefRecoilRad,     C.noRecoil ? 0.f : b.recoilRad);
+            ue5::SafeWrite<float>(def + ds::kWepDefRangeM,          b.rangeM);
+            ue5::SafeWrite<float>(def + ds::kWepDefFalloffStartM,   b.falloffStartM);
+            ue5::SafeWrite<float>(def + ds::kWepDefFalloffMinScale, b.falloffMinScale);
+        }
 
-            // Force Element Enchant (0=Vanilla, 1=Fire, 2=Frost, 3=Shock, 4=Acid) + Power Mul
-            uint8_t wantElem = (C.wepForceElement >= 1 && C.wepForceElement <= 4) ? (uint8_t)C.wepForceElement : b.element;
-            ue5::SafeWrite<uint8_t>(def + ds::kWepDefElement, wantElem);
-            if (C.elemChance >= 0.f) {
-                ue5::SafeWrite<float>(def + ds::kWepDefElementChance, C.elemChance * 0.01f);
-            } else if (C.wepForceElement >= 1) {
-                ue5::SafeWrite<float>(def + ds::kWepDefElementChance, std::max(b.elemChance, 1.f));
-            } else {
-                ue5::SafeWrite<float>(def + ds::kWepDefElementChance, b.elemChance);
-            }
-            float basePow = (b.elemPower > 0.05f) ? b.elemPower : 1.f;
-            ue5::SafeWrite<float>(def + ds::kWepDefElementPower, basePow * C.wepElemPowerMul);
-
-            // Full-Auto Fire Control Conversion
-            ue5::SafeWrite<uint8_t>(def + ds::kWepDefAutomatic, C.wepFullAuto ? 1 : b.bAutomatic);
-            if (fmPtr && fmCnt > 0) {
-                int n = std::min(fmCnt, (int)b.fireModes.size());
-                for (int fi = 0; fi < n; ++fi) {
-                    uintptr_t eAddr = fmPtr + (uintptr_t)fi * 0x10;
-                    if (C.wepFullAuto) {
-                        ue5::SafeWrite<uint8_t>(eAddr + 0x00, 2); // EZFireMode::Auto
-                        ue5::SafeWrite<int32_t>(eAddr + 0x04, 1);
-                        ue5::SafeWrite<float>(eAddr + 0x0C,   0.f);
-                    } else {
-                        ue5::SafeWrite<uint8_t>(eAddr + 0x00, b.fireModes[fi].mode);
-                        ue5::SafeWrite<int32_t>(eAddr + 0x04, b.fireModes[fi].burstCount);
-                        ue5::SafeWrite<float>(eAddr + 0x0C,   b.fireModes[fi].burstCooldown);
-                    }
-                }
-            }
-
-            // Living-Target Penetration (+0x1E0, verified 0x5B46525) + Armor/Cover Pierce (+0x68 & MuzzleEnergyJ +0x6C)
-            // + Pellet Multiplier (1..20x, clamped to engine ray cap 62 verified at 0x516F0A3!)
-            ue5::SafeWrite<int32_t>(def + ds::kWepDefLivingPierce,  b.livingPierce + C.wepPierceBonus);
-            ue5::SafeWrite<int32_t>(def + ds::kWepDefPierceTier,    (C.wepPierceBonus > 0) ? std::max(3, b.pierceTier + C.wepPierceBonus) : b.pierceTier);
-            ue5::SafeWrite<int32_t>(def + ds::kWepDefMuzzleEnergyJ, (C.wepPierceBonus > 0) ? std::max(b.muzzleEnergyJ, b.muzzleEnergyJ * (1 + C.wepPierceBonus)) : b.muzzleEnergyJ);
-            int32_t basePel = std::max(1, b.pellets);
-            int32_t wantPel = (C.wepPelletMul > 1) ? std::min(62, basePel * C.wepPelletMul) : b.pellets;
-            ue5::SafeWrite<int32_t>(def + ds::kWepDefPellets, wantPel);
-
-            // Zero Damage Falloff
-            if (C.wepNoFalloff) {
-                ue5::SafeWrite<float>(def + ds::kWepDefRangeM,          std::max(b.rangeM, 600.f));
-                ue5::SafeWrite<float>(def + ds::kWepDefFalloffStartM,   std::max(b.falloffStartM, 600.f));
-                ue5::SafeWrite<float>(def + ds::kWepDefFalloffMinScale, 1.f);
-            } else {
-                ue5::SafeWrite<float>(def + ds::kWepDefRangeM,          b.rangeM);
-                ue5::SafeWrite<float>(def + ds::kWepDefFalloffStartM,   b.falloffStartM);
-                ue5::SafeWrite<float>(def + ds::kWepDefFalloffMinScale, b.falloffMinScale);
-            }
-
-            // Projectile Velocity & Zero Gravity (Grenade/Rocket launchers)
-            if (fireModel == 1) {
-                float spdMul = C.wepInstantBall ? std::max(4.f, C.wepBulletSpdMul) : C.wepBulletSpdMul;
-                ue5::SafeWrite<float>(def + ds::kWepDefProjSpeed,   b.projSpeed * spdMul);
-                ue5::SafeWrite<float>(def + ds::kWepDefProjGravity, C.wepInstantBall ? 0.f : b.projGravity);
-            }
+        // Projectile Velocity & Zero Gravity (Grenade/Rocket launchers)
+        if (fireModel == 1) {
+            float spdMul = C.wepInstantBall ? std::max(4.f, C.wepBulletSpdMul) : C.wepBulletSpdMul;
+            ue5::SafeWrite<float>(def + ds::kWepDefProjSpeed,   b.projSpeed * spdMul);
+            ue5::SafeWrite<float>(def + ds::kWepDefProjGravity, C.wepInstantBall ? 0.f : b.projGravity);
         }
 
         // 3) Ballistic MothAmmoDef tuning (High-Velocity / Zero Drag / Super Penetration Budget)
-        if (fireModel == 0 && ue5::g_base) {
-            bool needAmmoMod = !forceRestore && (C.wepInstantBall || C.wepBulletSpdMul > 1.02f || C.wepPierceBonus > 0);
-            if (needAmmoMod || !g_ammoBase.empty()) {
-                using GetAmmoFn = void*(__fastcall*)(void*, int32_t);
-                uintptr_t ammo = (uintptr_t)((GetAmmoFn)(ue5::g_base + ds::kRvaGetWeaponAmmoDef))((void*)def, 0);
-                if (ue5::CanRead(ammo, ds::kAmmoDefMaxHops + 4)) {
-                    auto ait = g_ammoBase.find(ammo);
-                    if (ait == g_ammoBase.end() && needAmmoMod) {
-                        AmmoDefBaseline ab{};
-                        ab.muzzleVel = ue5::SafeRead<float>(ammo + ds::kAmmoDefMuzzleVel);
-                        ab.ret100    = ue5::SafeRead<float>(ammo + ds::kAmmoDefRetained100m);
-                        ab.syncWin   = ue5::SafeRead<float>(ammo + ds::kAmmoDefSyncWindow);
-                        ab.penBudget = ue5::SafeRead<float>(ammo + ds::kAmmoDefPenBudget);
-                        ab.maxHops   = ue5::SafeRead<int32_t>(ammo + ds::kAmmoDefMaxHops);
-                        ait = g_ammoBase.emplace(ammo, ab).first;
-                    }
-                    if (ait != g_ammoBase.end()) {
-                        const AmmoDefBaseline& ab = ait->second;
-                        if (forceRestore || !needAmmoMod) {
-                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefMuzzleVel,    ab.muzzleVel);
-                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefRetained100m, ab.ret100);
-                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefSyncWindow,   ab.syncWin);
-                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefPenBudget,    ab.penBudget);
-                            ue5::SafeWrite<int32_t>(ammo + ds::kAmmoDefMaxHops,    ab.maxHops);
-                        } else {
-                            float spdMul = C.wepInstantBall ? std::max(5.f, C.wepBulletSpdMul) : C.wepBulletSpdMul;
-                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefMuzzleVel,    ab.muzzleVel * spdMul);
-                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefRetained100m, C.wepInstantBall ? 1.f : ab.ret100);
-                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefSyncWindow,   C.wepInstantBall ? 0.25f : ab.syncWin);
-                            ue5::SafeWrite<float>(ammo + ds::kAmmoDefPenBudget,    ab.penBudget + (float)C.wepPierceBonus * 250.f);
-                            ue5::SafeWrite<int32_t>(ammo + ds::kAmmoDefMaxHops,    ab.maxHops + C.wepPierceBonus);
-                        }
-                    }
+        if (fireModel == 0 && ue5::g_base && needAmmoMod) {
+            using GetAmmoFn = void*(__fastcall*)(void*, int32_t);
+            uintptr_t ammo = (uintptr_t)((GetAmmoFn)(ue5::g_base + ds::kRvaGetWeaponAmmoDef))((void*)def, 0);
+            if (ue5::CanRead(ammo, ds::kAmmoDefMaxHops + 4)) {
+                auto ait = g_ammoBase.find(ammo);
+                if (ait == g_ammoBase.end()) {
+                    AmmoDefBaseline ab{};
+                    ab.muzzleVel = ue5::SafeRead<float>(ammo + ds::kAmmoDefMuzzleVel);
+                    ab.ret100    = ue5::SafeRead<float>(ammo + ds::kAmmoDefRetained100m);
+                    ab.syncWin   = ue5::SafeRead<float>(ammo + ds::kAmmoDefSyncWindow);
+                    ab.penBudget = ue5::SafeRead<float>(ammo + ds::kAmmoDefPenBudget);
+                    ab.maxHops   = ue5::SafeRead<int32_t>(ammo + ds::kAmmoDefMaxHops);
+                    ait = g_ammoBase.emplace(ammo, ab).first;
                 }
+                const AmmoDefBaseline& ab = ait->second;
+                float spdMul = C.wepInstantBall ? std::max(5.f, C.wepBulletSpdMul) : C.wepBulletSpdMul;
+                ue5::SafeWrite<float>(ammo + ds::kAmmoDefMuzzleVel,    ab.muzzleVel * spdMul);
+                ue5::SafeWrite<float>(ammo + ds::kAmmoDefRetained100m, C.wepInstantBall ? 1.f : ab.ret100);
+                ue5::SafeWrite<float>(ammo + ds::kAmmoDefSyncWindow,   C.wepInstantBall ? 0.25f : ab.syncWin);
+                ue5::SafeWrite<float>(ammo + ds::kAmmoDefPenBudget,    ab.penBudget + (float)C.wepPierceBonus * 250.f);
+                ue5::SafeWrite<int32_t>(ammo + ds::kAmmoDefMaxHops,    ab.maxHops + C.wepPierceBonus);
             }
         }
     }
-    if (forceRestore) g_ammoBase.clear();
+
+    // Immediately restore any weapon that was swapped out or dropped from the current loadout
+    for (auto it = g_wepBase.begin(); it != g_wepBase.end(); ) {
+        if (std::find(activeDefs.begin(), activeDefs.end(), it->first) == activeDefs.end()) {
+            RestoreWeaponDefBaseline(it->first, it->second);
+            it = g_wepBase.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 // ---- Enemy Attribute Tuning & Clear (Direct PersistentLevel->Actors scan — works every 3s forever!) ----
@@ -838,21 +882,34 @@ inline void ApplyPlayerAndMoveMT(const WorldSnap& ws, float dt, bool forceRestor
     // Third Person via native ZShoulderView / Camera relative offset
     uintptr_t camComp = ue5::SafeRead<uintptr_t>(ch + ds::kCharCamera);
     if (ue5::CanRead(camComp, ds::kSceneRelLocation + 24)) {
+        static int32_t s_fovOff = -2;
+        if (s_fovOff == -2) {
+            uintptr_t clsCam = ue5::FindObjectByName("CameraComponent", "Class");
+            s_fovOff = clsCam ? ue5::FindPropertyOffset(clsCam, "FieldOfView") : -1;
+        }
         bool wantTP = !forceRestore && C.thirdPerson;
         if (wantTP) {
+            if (!g_prevTP) {
+                ue5::Vec3 origLoc = ue5::SafeRead<ue5::Vec3>(camComp + ds::kSceneRelLocation);
+                if (std::isfinite(origLoc.x) && std::isfinite(origLoc.y) && std::isfinite(origLoc.z)) {
+                    g_baseCamRelLoc = origLoc;
+                    g_hasBaseCamLoc = true;
+                }
+                if (s_fovOff > 0) {
+                    float origFov = ue5::SafeRead<float>(camComp + (uint32_t)s_fovOff);
+                    if (std::isfinite(origFov) && origFov >= 10.f && origFov <= 170.f) g_baseCamFov = origFov;
+                }
+            }
             ue5::Vec3 rel{ -(double)C.tpDist * 100.0, 45.0, 78.0 };
             ue5::SafeWrite<ue5::Vec3>(camComp + ds::kSceneRelLocation, rel);
-            // Adjust FOV on CameraComponent (standard UE5 UCameraComponent::FieldOfView is around +0x250..0x290; cache via reflection)
-            static int32_t s_fovOff = -2;
-            if (s_fovOff == -2) {
-                uintptr_t clsCam = ue5::FindObjectByName("CameraComponent", "Class");
-                s_fovOff = clsCam ? ue5::FindPropertyOffset(clsCam, "FieldOfView") : -1;
-            }
             if (s_fovOff > 0) ue5::SafeWrite<float>(camComp + (uint32_t)s_fovOff, C.tpFov);
             g_prevTP = true;
         } else if (g_prevTP) {
-            ue5::Vec3 rel{ 0.0, 0.0, 64.0 };
+            ue5::Vec3 rel = g_hasBaseCamLoc ? g_baseCamRelLoc : ue5::Vec3{ 0.0, 0.0, 64.0 };
             ue5::SafeWrite<ue5::Vec3>(camComp + ds::kSceneRelLocation, rel);
+            if (s_fovOff > 0 && g_baseCamFov >= 10.f && g_baseCamFov <= 170.f) {
+                ue5::SafeWrite<float>(camComp + (uint32_t)s_fovOff, g_baseCamFov);
+            }
             g_prevTP = false;
         }
     }
@@ -1242,6 +1299,7 @@ struct FrozenPlayerState {
 inline std::mutex g_coopGuardMtx;
 inline std::unordered_map<uintptr_t, FrozenPlayerState> g_frozenPlayers;
 inline std::unordered_map<uintptr_t, ue5::Vec3>         g_safeGroundPos;
+inline std::unordered_map<uintptr_t, ULONGLONG>         g_antiFlyLastTick;
 inline std::unordered_map<uintptr_t, uintptr_t>         g_playerMetaCache;
 inline std::atomic<int>                                 g_antiFlyBlockedCnt{0};
 inline std::atomic<int>                                 g_antiCrashCulledCnt{0};
@@ -1394,6 +1452,7 @@ inline bool KickPlayerMT(const WorldSnap& ws, uintptr_t targetPS) {
         std::lock_guard<std::mutex> lk(g_coopGuardMtx);
         g_frozenPlayers.erase(targetPS);
         g_safeGroundPos.erase(targetPS);
+        g_antiFlyLastTick.erase(targetPS);
     }
     return ue5::CloseNetConnectionNative(conn);
 }
@@ -1403,6 +1462,7 @@ inline void ApplyCoopAndHostGuardMT(const WorldSnap& ws, bool forceRestore = fal
         UnfreezeAllPlayersMT();
         std::lock_guard<std::mutex> lk(g_coopGuardMtx);
         g_safeGroundPos.clear();
+        g_antiFlyLastTick.clear();
         g_playerMetaCache.clear();
         return;
     }
@@ -1455,6 +1515,14 @@ inline void ApplyCoopAndHostGuardMT(const WorldSnap& ws, bool forceRestore = fal
     // 4) Host Anti-Fly & Abnormal Speed Guard for Remote Clients
     if (C.hostAntiFly) {
         std::lock_guard<std::mutex> lk(g_coopGuardMtx);
+        for (auto it = g_safeGroundPos.begin(); it != g_safeGroundPos.end(); ) {
+            if (!ue5::IsLiveUObject(it->first)) {
+                g_antiFlyLastTick.erase(it->first);
+                it = g_safeGroundPos.erase(it);
+            } else {
+                ++it;
+            }
+        }
         for (const auto& p : ws.players) {
             if (p.isLocal || !p.ps || !p.pawn || !ue5::IsLiveUObject(p.pawn)) continue;
             if (g_frozenPlayers.find(p.ps) != g_frozenPlayers.end()) continue;
@@ -1473,7 +1541,11 @@ inline void ApplyCoopAndHostGuardMT(const WorldSnap& ws, bool forceRestore = fal
                     ue5::Rotator zrot{ 0.0, 0.0, 0.0 };
                     ue5::TeleportActorNative(p.pawn, sit->second, zrot, true);
                 }
-                g_antiFlyBlockedCnt.fetch_add(1, std::memory_order_relaxed);
+                ULONGLONG& lastCntTick = g_antiFlyLastTick[p.ps];
+                if (now - lastCntTick >= 1000) {
+                    lastCntTick = now;
+                    g_antiFlyBlockedCnt.fetch_add(1, std::memory_order_relaxed);
+                }
             } else if (mode == 1 && std::isfinite(horizSpd) && horizSpd < 1500.0) {
                 g_safeGroundPos[p.ps] = curPos;
             }
@@ -1965,6 +2037,7 @@ inline ue5::InlineHook g_psApplyDamageHook;
 using PSApplyDamageFn = void(__fastcall*)(void* self, float dmg01, void* a3, void* a4, void* a5, uint64_t a6);
 
 inline void __fastcall HookPSApplyDamage(void* self, float dmg01, void* a3, void* a4, void* a5, uint64_t a6) {
+    ue5::ScopedHookCall hookGuard(g_psApplyDamageHook);
     if (dmg01 > 0.f && ShouldProtectPlayerState(self)) return;
     bool prev = t_inPSApplyDmg;
     t_inPSApplyDmg = true;
@@ -1983,6 +2056,7 @@ inline ue5::InlineHook g_psSetHealth01Hook;
 using PSSetHealth01Fn = void(__fastcall*)(void* self, float newHp01);
 
 inline void __fastcall HookPSSetHealth01(void* self, float newHp01) {
+    ue5::ScopedHookCall hookGuard(g_psSetHealth01Hook);
     if (!t_inPSApplyDmg && ShouldProtectPlayerState(self)) {
         float curHp01 = ue5::SafeRead<float>((uintptr_t)self + ds::kPSHealth01);
         if (newHp01 < curHp01) newHp01 = std::max(curHp01, 1.f);
@@ -2001,6 +2075,7 @@ inline ue5::InlineHook g_moveMaxSpeedHook;
 using MoveGetMaxSpeedFn = float(__fastcall*)(void* mv);
 
 inline float __fastcall HookMoveGetMaxSpeed(void* mv) {
+    ue5::ScopedHookCall hookGuard(g_moveMaxSpeedHook);
     float spd = ((MoveGetMaxSpeedFn)g_moveMaxSpeedHook.tramp)(mv);
     if ((uintptr_t)mv == g_localMoveAtom.load(std::memory_order_relaxed)) {
         if (C.flyMode) return C.flySpeed * 120.f;
@@ -2025,6 +2100,7 @@ inline std::mutex g_dmgFracMtx;
 inline std::unordered_map<uintptr_t, double> g_dmgFrac;
 
 inline void __fastcall HookBodyApplyHit(void* bodyState, void* hitDesc, void* partParams, void* outRes, uint8_t bSim) {
+    ue5::ScopedHookCall hookGuard(g_bodyApplyHitHook);
     auto orig = (BodyApplyHitFn)g_bodyApplyHitHook.tramp;
     if (!bSim && bodyState && hitDesc) {
         uintptr_t hd = (uintptr_t)hitDesc;
@@ -2074,6 +2150,7 @@ inline ue5::InlineHook g_pcTickHook;
 using PCTickActorFn = void(__fastcall*)(void* self, float dt, int32_t tickType, void* tickFunc);
 
 inline void __fastcall HookPCTickActor(void* self, float dt, int32_t tickType, void* tickFunc) {
+    ue5::ScopedHookCall hookGuard(g_pcTickHook);
     ((PCTickActorFn)g_pcTickHook.tramp)(self, dt, tickType, tickFunc);
     uintptr_t localPC = g_localPCAtom.load(std::memory_order_relaxed);
     if (!localPC) {
@@ -2118,6 +2195,7 @@ inline ue5::InlineHook g_charTickHook;
 using CharTickFn = void(__fastcall*)(void* self, float dt);
 
 inline void __fastcall HookZCharTick(void* self, float dt) {
+    ue5::ScopedHookCall hookGuard(g_charTickHook);
     ((CharTickFn)g_charTickHook.tramp)(self, dt);
 
     // Run once per frame ONLY for the local player's ZCharacter
@@ -2128,6 +2206,44 @@ inline void __fastcall HookZCharTick(void* self, float dt) {
     }
     if ((uintptr_t)self != ws.localChar) return;
     g_mtTickCount.fetch_add(1, std::memory_order_relaxed);
+
+    // Reset per-match / per-pawn cached baselines cleanly when changing maps or respawning
+    if (ws.world != g_lastWorldPtr) {
+        g_lastWorldPtr = ws.world;
+        g_lastCharPtr  = ws.localChar;
+        g_enemyBase.clear();
+        g_hasPlayerBase = false;
+        g_baseMaxCarry  = -1;
+        g_savedPoints   = -1;
+        g_prevInfHealth = false;
+        g_prevInfAmmo   = false;
+        g_prevFly       = false;
+        g_prevNoclip    = false;
+        g_prevTP        = false;
+        g_hasBaseCamLoc = false;
+        g_baseCamFov    = -1.f;
+        g_prevTimeActive = false;
+        { std::lock_guard<std::mutex> lk(g_dmgFracMtx);   g_dmgFrac.clear(); }
+        { std::lock_guard<std::mutex> lk(g_balMtx);       g_wepBalCache.clear(); }
+        { std::lock_guard<std::mutex> lk(g_boundsMtx);    g_bossBoundsCache.clear(); }
+        { std::lock_guard<std::mutex> lk(g_visMtx);       g_visCache.clear(); }
+        { std::lock_guard<std::mutex> lk(g_velMtx);       g_velTrack.clear(); }
+        {
+            std::lock_guard<std::mutex> lk(g_coopGuardMtx);
+            g_frozenPlayers.clear();
+            g_safeGroundPos.clear();
+            g_antiFlyLastTick.clear();
+            g_playerMetaCache.clear();
+        }
+    } else if (ws.localChar != g_lastCharPtr) {
+        g_lastCharPtr   = ws.localChar;
+        g_hasPlayerBase = false;
+        g_prevFly       = false;
+        g_prevNoclip    = false;
+        g_prevTP        = false;
+        g_hasBaseCamLoc = false;
+        g_baseCamFov    = -1.f;
+    }
 
     // Publish authoritative local pointers for movement, damage, and fire hooks
     uintptr_t directPS = ue5::SafeRead<uintptr_t>(ws.localChar + ds::kPawnPlayerState);

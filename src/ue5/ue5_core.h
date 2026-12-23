@@ -325,7 +325,8 @@ struct SeqCam {
 
     void Publish(const CamView& v) {
         uint32_t s = seq.load(std::memory_order_relaxed);
-        seq.store(s + 1, std::memory_order_release);
+        seq.store(s + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
         data = v;
         seq.store(s + 2, std::memory_order_release);
     }
@@ -334,7 +335,8 @@ struct SeqCam {
             uint32_t s1 = seq.load(std::memory_order_acquire);
             if (s1 & 1) continue;
             CamView tmp = data;
-            uint32_t s2 = seq.load(std::memory_order_acquire);
+            std::atomic_thread_fence(std::memory_order_acquire);
+            uint32_t s2 = seq.load(std::memory_order_relaxed);
             if (s1 == s2) { out = tmp; return tmp.valid; }
         }
         return false;
@@ -579,11 +581,27 @@ struct InlineHook {
     uint8_t   origBytes[32]{};
     size_t    stealLen = 0;
     bool      active = false;
+    std::atomic<int32_t> inFlight{0};
 };
+
+struct ScopedHookCall {
+    InlineHook& hk;
+    explicit ScopedHookCall(InlineHook& h) : hk(h) { hk.inFlight.fetch_add(1, std::memory_order_acquire); }
+    ~ScopedHookCall() { hk.inFlight.fetch_sub(1, std::memory_order_release); }
+};
+
+inline bool WaitInlineHookIdle(InlineHook& hk, DWORD maxMs = 1500) {
+    ULONGLONG start = GetTickCount64();
+    while (hk.inFlight.load(std::memory_order_acquire) > 0) {
+        if (GetTickCount64() - start >= maxMs) return false;
+        Sleep(5);
+    }
+    return true;
+}
 
 inline uintptr_t AllocNearCave(uintptr_t nearAddr, size_t size = 4096) {
     uintptr_t step = 0x10000;
-    for (int i = 1; i < 4096; ++i) {
+    for (int i = 1; i < 24576; ++i) { // up to +-1.5GB
         for (int dir : {1, -1}) {
             uintptr_t cand = (nearAddr & ~0xFFFFULL) + (int64_t)dir * (int64_t)i * (int64_t)step;
             if (cand < 0x10000000ULL) continue;

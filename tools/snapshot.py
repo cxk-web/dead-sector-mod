@@ -17,6 +17,9 @@ FILES = [
     r"src\mod\menu_pages.h",
     r"src\mod\mod.cpp",
     r"src\launcher\launcher.cpp",
+    r"tests\config_read.cpp",
+    r"CHANGELOG.md",
+    r"README.md",
     r"build\DeadSectorMod.dll",
     r"dist\DeadSectorMod.exe",
 ]

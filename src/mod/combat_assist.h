@@ -236,6 +236,7 @@ inline ue5::InlineHook g_fireOneShotHook;
 using FireOneShotFn = void(__fastcall*)(void* self, double fireTime);
 
 inline void __fastcall HookFireOneShot(void* self, double fireTime) {
+    ue5::ScopedHookCall hookGuard(g_fireOneShotHook);
     uintptr_t wc = (uintptr_t)self;
     bool patched = false;
     ue5::Vec3 origStartLoc{};
@@ -255,7 +256,8 @@ inline void __fastcall HookFireOneShot(void* self, double fireTime) {
             WeaponBallistics bal = GetWeaponBallisticsMT(wc);
             ue5::Vec3 targetPos{}, targetVel{};
             float sx = 0.f, sy = 0.f;
-            if (cam.valid && FindBestTarget(cam, C.btFov, C.btPriority, C.btPart, C.btVisOnly, C.btPredict, C.btLeadScale, bal, targetPos, targetVel, sx, sy)) {
+            EnemySnap locked{};
+            if (cam.valid && FindBestTarget(cam, C.btFov, C.btPriority, C.btPart, C.btVisOnly, C.btPredict, C.btLeadScale, bal, targetPos, targetVel, sx, sy, &locked)) {
                 ue5::Vec3 orig = ue5::SafeRead<ue5::Vec3>(wc + ds::kWepCompEndLoc);
                 if (!std::isfinite(orig.x) || (orig.x == 0.0 && orig.y == 0.0 && orig.z == 0.0)) {
                     orig = ue5::SafeRead<ue5::Vec3>(wc + ds::kWepCompStartLoc);
@@ -263,10 +265,9 @@ inline void __fastcall HookFireOneShot(void* self, double fireTime) {
                 if (!std::isfinite(orig.x) || (orig.x == 0.0 && orig.y == 0.0 && orig.z == 0.0)) {
                     orig = cam.loc;
                 }
-                // Re-solve intercept from exact shot origin (eliminates camera-vs-eye offset error!)
+                // Re-solve intercept from exact shot origin (eliminates camera-vs-muzzle offset in 3rd-person!)
                 if (C.btPredict && (orig - cam.loc).Length() > 5.0) {
-                    // targetPos already has lead from cam.loc; re-center subtle origin delta if needed
-                    // (exact intercept already converged within <1mm)
+                    targetPos = PredictInterceptPoint(orig, GetTargetPartWorld(locked, C.btPart), targetVel, bal, C.btPredict, C.btLeadScale);
                 }
                 ue5::Vec3 dir = (targetPos - orig).Normalized();
                 if (dir.Length() > 0.5) {

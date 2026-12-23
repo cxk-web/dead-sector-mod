@@ -327,9 +327,10 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         ry += 46.f;
         HotkeyBar(g, rix, ry, riw, T(L"一键补弹全局快捷键", L"一鍵補彈全域快捷鍵", L"Global Refill Hotkey"), C.refillKey, &g_bindRefillKey); ry += 50.f;
         float dispElem = C.elemChance < 0.f ? 0.f : C.elemChance;
-        SliderReset(g, rix, ry, riw, T(L"元素触发概率（重置为原版）", L"元素觸發機率（重置為原版）", L"Element Chance (Reset=Vanilla)"), &dispElem, 0.f, 100.f, L"%.0f%%", 0.f);
-        if (dispElem > 0.5f) C.elemChance = dispElem;
-        else if (C.elemChance >= 0.f && dispElem <= 0.5f) C.elemChance = -1.f;
+        float prevDisp = dispElem;
+        bool elemReset = SliderReset(g, rix, ry, riw, T(L"元素触发概率（重置为原版）", L"元素觸發機率（重置為原版）", L"Element Chance (Reset=Vanilla)"), &dispElem, 0.f, 100.f, L"%.0f%%", 0.f);
+        if (elemReset) C.elemChance = -1.f;
+        else if (fabsf(dispElem - prevDisp) > 0.01f) C.elemChance = dispElem;
     }
 
     // =========================================================================
@@ -529,9 +530,9 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         HotkeyBar(g, rix, ry, riw, T(L"吸怪开关全局快捷键", L"吸怪開關全域快捷鍵", L"Vacuum Toggle Hotkey"), C.vacuumKey, &g_bindVacuumKey); ry += 58.f;
         SectionTitle(g, rix, ry, riw, T(L"说明", L"說明", L"Notes")); ry += 32.f;
         TextWrap(g, T(
-            L"• 仅修改活体 ZEnemy 实例（按 EZEnemyLife == 0 严格筛选），不污染共享模板。\n• 吸怪带螺旋微距散开，防物理堆叠卡死；解除定身或按 END 卸载时自动还原原始移速与血量。",
-            L"• 僅修改活體 ZEnemy 實例（按 EZEnemyLife == 0 嚴格篩選），不污染共享模板。\n• 吸怪帶螺旋微距散開，防物理堆疊卡死；解除定身或按 END 卸載時自動還原原始移速與血量。",
-            L"• Modifies live ZEnemy instances only (EZEnemyLife == 0), never shared templates.\n• Vacuum spreads enemies in a tight spiral to prevent physics overlap; END restores all."),
+            L"• 仅作用于普通/精英 ZEnemy 活体实例（不含独立 Boss 类），不污染共享模板。\n• 吸怪带螺旋微距散开，防物理堆叠卡死；解除定身或按 END 卸载时自动还原原始移速与血量。",
+            L"• 僅作用於普通/精英 ZEnemy 活體實例（不含獨立 Boss 類），不污染共享模板。\n• 吸怪帶螺旋微距散開，防物理堆疊卡死；解除定身或按 END 卸載時自動還原原始移速與血量。",
+            L"• Modifies live ZEnemy instances only (excludes standalone Boss actors), never shared templates.\n• Vacuum spreads enemies in a tight spiral to prevent physics overlap; END restores all."),
             RectF(rix, ry, riw, 120.f), DimC(), g_fontS);
     }
 

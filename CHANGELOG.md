@@ -4,6 +4,20 @@
 
 ---
 
+## [v1.8.2] - 2026-12-23 — 全量代码体检与稳定性 / 并发 / 交互修复 (`CL-16282`)
+- **线程安全与安全卸载加固**：
+  - 为 `g_toastMsg` / `g_toastUntil` 增加 `g_toastMtx` 互斥保护，彻底消除跨线程 Toast 读写引发的 UAF 崩溃风险；
+  - 为 `SeqCam` 补齐 `std::atomic_thread_fence(release/acquire)` 内存栅栏，并将 `g_bw`、`g_bh`、`g_menuOpen`、`g_activeBookmark` 改为 `std::atomic`；
+  - 为全部 7 组内联挂钩增加 `inFlight` 原子引用计数与 `WaitInlineHookIdle()` 排空等待，`END` 卸载还原等待上限扩至 1 秒，确保在途调用全部退出后再释放代码页；`AllocNearCave` 搜索范围扩至 ±1.5GB。
+- **武器、移动、弹道与联机修复**：
+  - `ApplyWeaponTuningMT` 全量还原 `g_wepBase` / `g_ammoBase`，换枪/丢枪下一帧即自动还原旧武器基线；
+  - 检测切图与角色重生自动清空全部跨局缓存与基线状态；第三人称关闭/卸载时精确还原原始 `FieldOfView` 与相机相对偏移；
+  - 子弹追踪在第三人称下按枪口原点 `orig` 重算弹道提前量；修复客机模式下 `ScanWorldActors` 误将 `i == 0` 房主标为本机玩家，并移除 `ZAirCrate` 跨类错位读取；房主防飞天计数改为单玩家 1 秒事件节流并清理离场缓存。
+- **配置、菜单交互与启动器加固**：
+  - 完善配置读写校验、原子保存备份（兼容旧版缺键配置轮转 `.bak`）并新增 `tests/config_read.cpp` 回归测试，清理未接线死配置项并扩大行缓冲至 1024 字节；
+  - 拖拽首帧改用独立离屏菜单画布捕获缓存，消除 ESP 像素渗入与边缘裁剪残缺；修复 `DestroySurface` 位图解绑、移除 `g_rows` 悬空栈指针、支持点击空白失焦提交数值框、全局热键按 VK 去重采样以及元素概率滑块精确 `0%`；
+  - 启动器 `InjectDll` 严格校验超时避免释放远端仍在读取的路径内存，并增加模块快照兜底校验 64 位 `HMODULE`；`ExtractPayload` 运行期拼接标记避免 stub 自匹配，启动时自动清理未占用的旧临时文件；同步更新 `tools/inspect_live.py`（CL-16282）与 `tools/snapshot.py` 清单。
+
 ## [v1.8.1] - 2026-12-13 — 菜单拖动零卡顿优化 (`CL-16282`)
 - **菜单拖动离屏像素缓存直拷**：拖动标题栏时自动捕获已渲染的 `1040×900` 暗色玻璃面板像素缓存并按新坐标直接像素块拷贝（< 0.3 ms），避免每帧全量 GDI+ 抗锯齿重绘，彻底消除拖动卡顿。
 - **渲染与 DWM 节流优化**：消除每帧同步 `SetWindowPos(HWND_TOPMOST)`（仅窗口移动/缩放或每 2 秒刷新），用 `memset` 替代 `Gdiplus::Clear`，并仅在鼠标坐标实际变化时以 8 ms（~120 Hz）节奏刷新拖动帧。

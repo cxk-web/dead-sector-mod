@@ -4,7 +4,7 @@
 
 #### 专为 DEAD SECTOR Demo（UE5）打造的轻量级原生 C++17 单文件修改器与暗色玻璃叠加层
 
-[![Version](https://img.shields.io/badge/Version-v1.8.1-3B82F6?style=for-the-badge)](https://github.com/cxk-web/dead-sector-mod/releases)
+[![Version](https://img.shields.io/badge/Version-v1.8.2-3B82F6?style=for-the-badge)](https://github.com/cxk-web/dead-sector-mod/releases)
 [![Engine](https://img.shields.io/badge/Engine-Unreal_Engine_5-8B5CF6?style=for-the-badge)](#)
 [![Build](https://img.shields.io/badge/Target-CL--16282-10B981?style=for-the-badge)](./CHANGELOG.md)
 

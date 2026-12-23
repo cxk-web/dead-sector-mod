@@ -72,9 +72,13 @@ static LRESULT CALLBACK OverlayProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 }
 
 // ---- Dark-Glass Menu Shell (Mouse-only interaction; keyboard menu navigation disabled) ----
-static void DrawMenu(Graphics& g, int w, int h) {
-    g_rows.clear();
-    g_tooltipText = nullptr;
+static void DrawMenu(Graphics& g, int w, int h, bool forDragCache = false) {
+    g_rowCounter = 0;
+    bool hadClick = !forDragCache && g_clickLatch;
+    if (!forDragCache) {
+        g_tooltipText = nullptr;
+        g_editClickedThisFrame = false;
+    }
 
     float mw = std::min(1040.f, (float)w - 60.f);
     float mh = std::min(900.f,  (float)h - 60.f);
@@ -139,7 +143,7 @@ static void DrawMenu(Graphics& g, int w, int h) {
         liveEnemyCnt = (int)g_enemySnap.size();
     }
     wchar_t vbuf[64];
-    swprintf(vbuf, 64, T(L"v1.8.1 UE5  |  目标 %d", L"v1.8.1 UE5  |  目標 %d", L"v1.8.1 UE5  |  Targets %d"), liveEnemyCnt);
+    swprintf(vbuf, 64, T(L"v1.8.2 UE5  |  目标 %d", L"v1.8.2 UE5  |  目標 %d", L"v1.8.2 UE5  |  Targets %d"), liveEnemyCnt);
     Text(g, vbuf, RectF(x + mw - 256, y + 6, 232, 50), TextC(), g_fontSB, false, true);
 
     // Header drag trigger (explicitly excluding language capsule)
@@ -267,22 +271,28 @@ static void DrawMenu(Graphics& g, int w, int h) {
     DrawPageContent(g, g_tab, contentX, contentY, contentW, contentH, ws);
 
     // Floating Toast Banner (bottom center of menu)
-    if (g_toastUntil > GetTickCount64() && !g_toastMsg.empty()) {
-        float tw = std::max(200.f, EstTextWidth(g_toastMsg, 9.f) + 40.f);
+    std::wstring activeToast;
+    if (ReadActiveToast(activeToast)) {
+        float tw = std::max(200.f, EstTextWidth(activeToast, 9.f) + 40.f);
         float tx = x + (mw - tw) * 0.5f, ty = y + mh - 48.f;
         FillRound(g, RectF(tx, ty, tw, 34.f), 17.f, Color(245, 34, 30, 62));
         StrokeRound(g, RectF(tx + 0.5f, ty + 0.5f, tw - 1.f, 33.f), 17.f, ValueC(), 1.3f);
-        Text(g, g_toastMsg.c_str(), RectF(tx, ty, tw, 34.f), TextC(), g_fontS, true);
+        Text(g, activeToast.c_str(), RectF(tx, ty, tw, 34.f), TextC(), g_fontS, true);
     }
 
     // Tooltip Bubble
-    if (g_tooltipText) {
+    if (!forDragCache && g_tooltipText) {
         float tw = 260.f, th = 56.f;
         float tx = std::min((float)w - tw - 12.f, g_tooltipX);
         float ty = std::max(12.f, std::min((float)h - th - 12.f, g_tooltipY));
         FillRound(g, RectF(tx, ty, tw, th), 8.f, Color(250, 22, 24, 38));
         StrokeRound(g, RectF(tx + 0.5f, ty + 0.5f, tw - 1.f, th - 1.f), 8.f, Accent(220), 1.2f);
         TextWrap(g, g_tooltipText, RectF(tx + 10.f, ty + 8.f, tw - 20.f, th - 16.f), TextC(), g_fontS);
+    }
+
+    // Commit and unfocus numeric edit box when clicking anywhere else on the menu
+    if (hadClick && !g_editClickedThisFrame && g_editFloatPtr != nullptr) {
+        CommitNumericEdit();
     }
 }
 
@@ -367,7 +377,7 @@ static void RenderFrame() {
             if (p32[totalPx - 1] & 0x00FFFFFFu) p32[totalPx - 1] |= 0xFF000000u;
         }
 
-        // Capture menu pixels on drag start, or fast-blit cached menu while dragging
+        // Capture clean menu-only offscreen pixels on drag start (no ESP bleed / no edge clip), or fast-blit while dragging
         if (g_menuOpen && g_menuDragging && g_mdown) {
             int bx = (int)g_menuX - 8;
             int by = (int)g_menuY - 8;
@@ -378,12 +388,30 @@ static void RenderFrame() {
                 g_dragCache.assign((size_t)cacheW * (size_t)cacheH, 0u);
                 g_dragCacheW = cacheW;
                 g_dragCacheH = cacheH;
-                for (int yy = y0; yy < y1; ++yy) {
-                    memcpy(g_dragCache.data() + (size_t)(yy - by) * (size_t)cacheW + (size_t)(x0 - bx),
-                           fb + (size_t)yy * (size_t)w + (size_t)x0,
-                           (size_t)(x1 - x0) * sizeof(uint32_t));
+                Bitmap capBmp(cacheW, cacheH, PixelFormat32bppARGB);
+                {
+                    Graphics gCap(&capBmp);
+                    gCap.SetSmoothingMode(SmoothingModeAntiAlias);
+                    gCap.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+                    gCap.SetCompositingMode(CompositingModeSourceOver);
+                    gCap.TranslateTransform(-(float)bx, -(float)by);
+                    DrawMenu(gCap, w, h, true);
                 }
-                g_dragCacheValid = true;
+                BitmapData bd{};
+                Rect capRc(0, 0, cacheW, cacheH);
+                if (capBmp.LockBits(&capRc, ImageLockModeRead, PixelFormat32bppARGB, &bd) == Ok) {
+                    for (int yy = 0; yy < cacheH; ++yy) {
+                        const uint32_t* srcRow = (const uint32_t*)((const BYTE*)bd.Scan0 + yy * bd.Stride);
+                        uint32_t* dstRow = g_dragCache.data() + (size_t)yy * (size_t)cacheW;
+                        for (int xx = 0; xx < cacheW; ++xx) {
+                            uint32_t px = srcRow[xx];
+                            if (px & 0x00FFFFFFu) px |= 0xFF000000u;
+                            dstRow[xx] = px;
+                        }
+                    }
+                    capBmp.UnlockBits(&bd);
+                    g_dragCacheValid = true;
+                }
             } else if (x1 > x0 && y1 > y0) {
                 for (int yy = y0; yy < y1; ++yy) {
                     const uint32_t* srcRow = g_dragCache.data() + (size_t)(yy - by) * (size_t)cacheW + (size_t)(x0 - bx);
@@ -523,15 +551,21 @@ static DWORD WINAPI WorkerThread(LPVOID) {
         }
         g_hotkeyPrev[VK_INSERT] = kIns;
 
-        // Global custom hotkeys (work even when menu is closed!)
+        // Global custom hotkeys (work even when menu is closed; sample each VK once per tick!)
         bool anyBind = g_bindRefillKey || g_bindTpKey || g_bindAimKey || g_bindBtKey ||
                        g_bindBlinkKey || g_bindVacuumKey || g_bindTimeScaleKey || g_bindBookmarkKey || (g_editFloatPtr != nullptr);
+        bool keySampled[256]{};
+        bool keyFired[256]{};
         auto checkGlobalKey = [&](int vk) -> bool {
             if (vk <= 0 || vk >= 255 || anyBind) return false;
-            SHORT s = GetAsyncKeyState(vk); int k = (s & 0x8000) != 0;
-            bool fired = (k && !g_hotkeyPrev[vk]) || ((s & 1) && !k && !g_hotkeyPrev[vk]);
-            g_hotkeyPrev[vk] = k;
-            return fired;
+            if (!keySampled[vk]) {
+                keySampled[vk] = true;
+                SHORT s = GetAsyncKeyState(vk);
+                int k = (s & 0x8000) != 0;
+                keyFired[vk] = (k && !g_hotkeyPrev[vk]) || ((s & 1) && !k && !g_hotkeyPrev[vk]);
+                g_hotkeyPrev[vk] = k;
+            }
+            return keyFired[vk];
         };
         if (checkGlobalKey(C.refillKey))    QueueJob(JOB_REFILL_AMMO);
         if (checkGlobalKey(C.tpKey))        C.thirdPerson = !C.thirdPerson;
@@ -659,10 +693,10 @@ static DWORD WINAPI WorkerThread(LPVOID) {
     C.coopAllGod = C.coopAutoRevive = C.coopAllInfAmmo = C.hostAntiFly = C.hostAntiCrash = false;
     C.jumpMul = C.gravityScale = C.timeScale = 1.f;
     g_wantUnloadRestore.store(true);
-    for (int i = 0; i < 20 && !g_unloadRestoreDone.load(); ++i) Sleep(10);
-    Sleep(120);
+    for (int i = 0; i < 100 && !g_unloadRestoreDone.load(); ++i) Sleep(10);
+    Sleep(50);
 
-    // 2) Restore inline hooks, sleep to let any in-flight call drain, then free caves
+    // 2) Restore inline hooks, drain every in-flight hook call, then free caves
     ue5::RemoveInlineHook(g_charTickHook);
     ue5::RemoveInlineHook(g_pcTickHook);
     ue5::RemoveInlineHook(g_fireOneShotHook);
@@ -670,7 +704,14 @@ static DWORD WINAPI WorkerThread(LPVOID) {
     ue5::RemoveInlineHook(g_psSetHealth01Hook);
     ue5::RemoveInlineHook(g_moveMaxSpeedHook);
     ue5::RemoveInlineHook(g_bodyApplyHitHook);
-    Sleep(120);
+    ue5::WaitInlineHookIdle(g_charTickHook, 1500);
+    ue5::WaitInlineHookIdle(g_pcTickHook, 1500);
+    ue5::WaitInlineHookIdle(g_fireOneShotHook, 1500);
+    ue5::WaitInlineHookIdle(g_psApplyDamageHook, 1500);
+    ue5::WaitInlineHookIdle(g_psSetHealth01Hook, 1500);
+    ue5::WaitInlineHookIdle(g_moveMaxSpeedHook, 1500);
+    ue5::WaitInlineHookIdle(g_bodyApplyHitHook, 1500);
+    Sleep(60);
     ue5::FreeInlineHook(g_charTickHook);
     ue5::FreeInlineHook(g_pcTickHook);
     ue5::FreeInlineHook(g_fireOneShotHook);

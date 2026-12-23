@@ -18,8 +18,9 @@ using namespace Gdiplus;
 inline ULONG_PTR g_gdiplus = 0;
 inline HDC       g_mdc = nullptr;
 inline HBITMAP   g_dib = nullptr;
+inline HGDIOBJ   g_oldBmp = nullptr;
 inline void*     g_bits = nullptr;
-inline int       g_bw = 0, g_bh = 0;
+inline std::atomic<int> g_bw{0}, g_bh{0};
 
 inline FontFamily* g_ff     = nullptr;
 inline Font*       g_fontB  = nullptr; // 23.5px Bold
@@ -43,7 +44,7 @@ inline bool  g_keyLatch[256]{};
 inline bool  g_keyPrev[256]{};
 inline int   g_hotkeyPrev[256]{};
 
-inline bool  g_menuOpen = true;
+inline std::atomic<bool> g_menuOpen{true};
 inline float g_menuX = -1.f, g_menuY = -1.f;
 inline bool  g_menuDragging = false;
 inline float g_menuDragOffX = 0.f, g_menuDragOffY = 0.f;
@@ -65,11 +66,13 @@ inline bool  g_bindBookmarkKey = false;
 inline float*      g_editFloatPtr = nullptr;
 inline float       g_editLo = 0.1f, g_editHi = 9999999.f;
 inline std::string g_editBuf;
-inline float g_editOriginal = 0.f;
+inline float       g_editOriginal = 0.f;
+inline bool        g_editClickedThisFrame = false;
 
 inline const wchar_t* g_tooltipText = nullptr;
 inline float          g_tooltipX = 0.f, g_tooltipY = 0.f;
 
+inline std::mutex   g_toastMtx;
 inline std::wstring g_toastMsg;
 inline ULONGLONG    g_toastUntil = 0;
 
@@ -95,8 +98,18 @@ inline LockTargetInfo g_aimLockInfo;
 inline LockTargetInfo g_btLockInfo;
 
 inline void ShowToast(const wchar_t* msg, DWORD ms = 2500) {
+    std::lock_guard<std::mutex> lk(g_toastMtx);
     g_toastMsg = msg ? msg : L"";
     g_toastUntil = GetTickCount64() + ms;
+}
+
+inline bool ReadActiveToast(std::wstring& out) {
+    std::lock_guard<std::mutex> lk(g_toastMtx);
+    if (g_toastUntil > GetTickCount64() && !g_toastMsg.empty()) {
+        out = g_toastMsg;
+        return true;
+    }
+    return false;
 }
 
 // ---- Standard MortuusMod v3.5 Dark-Glass Palette ----
@@ -112,9 +125,10 @@ inline Color RgbColor(int rgb, BYTE a = 255) {
 }
 
 inline void DestroySurface() {
-    if (g_mdc && g_dib) { SelectObject(g_mdc, GetStockObject(NULL_BRUSH)); DeleteObject(g_dib); }
-    if (g_mdc) DeleteDC(g_mdc);
-    g_mdc = nullptr; g_dib = nullptr; g_bits = nullptr; g_bw = g_bh = 0;
+    if (g_mdc && g_oldBmp) { SelectObject(g_mdc, g_oldBmp); g_oldBmp = nullptr; }
+    if (g_dib) { DeleteObject(g_dib); g_dib = nullptr; }
+    if (g_mdc) { DeleteDC(g_mdc); g_mdc = nullptr; }
+    g_bits = nullptr; g_bw = 0; g_bh = 0;
 }
 
 inline bool EnsureSurface(int w, int h) {
@@ -131,7 +145,7 @@ inline bool EnsureSurface(int w, int h) {
     g_mdc = CreateCompatibleDC(nullptr);
     g_dib = CreateDIBSection(g_mdc, &bi, DIB_RGB_COLORS, &g_bits, nullptr, 0);
     if (!g_dib) { DestroySurface(); return false; }
-    SelectObject(g_mdc, g_dib);
+    g_oldBmp = SelectObject(g_mdc, g_dib);
     g_bw = w; g_bh = h;
     return true;
 }
@@ -220,9 +234,8 @@ inline float EstTextWidth(const std::wstring& s, float charPx = 8.2f) {
     return w;
 }
 
-// ---- Immediate-mode Widgets & Keyboard Navigation ----
-struct RowRef { int kind; bool* b; float* f; float lo, hi; };
-inline std::vector<RowRef> g_rows;
+// ---- Immediate-mode Widgets ----
+inline int g_rowCounter = 0;
 
 inline bool MouseIn(float x, float y, float w, float h) {
     return g_mx >= x && g_mx <= x + w && g_my >= y && g_my <= y + h;
@@ -239,10 +252,8 @@ inline bool KeyOnce(int vk) {
     if (g_keyLatch[vk]) { g_keyLatch[vk] = false; return true; }
     return false;
 }
-inline int RegisterRow(int kind, bool* b, float* f, float lo, float hi) {
-    int idx = (int)g_rows.size();
-    g_rows.push_back({ kind, b, f, lo, hi });
-    return idx;
+inline int NextRowId() {
+    return g_rowCounter++;
 }
 
 inline bool ApplyLiveNumericBuf() {
@@ -293,7 +304,7 @@ inline void SectionTitle(Graphics& g, float x, float y, float w, const wchar_t* 
 }
 
 inline void Toggle(Graphics& g, float x, float y, float w, const wchar_t* label, bool* v) {
-    RegisterRow(1, v, nullptr, 0.f, 0.f);
+    NextRowId();
     float h = 38.f;
     bool hover = MouseIn(x, y, w, h);
     FillRound(g, RectF(x, y, w, h), 8, hover ? Color(255, 42, 46, 66) : Color(255, 30, 33, 46));
@@ -311,7 +322,7 @@ inline void Toggle(Graphics& g, float x, float y, float w, const wchar_t* label,
 
 inline void Slider(Graphics& g, float x, float y, float w, const wchar_t* label, float* v, float lo, float hi, const wchar_t* fmt) {
     float h = 48.f;
-    int row = RegisterRow(2, nullptr, v, lo, hi);
+    int row = NextRowId();
     bool hover = MouseIn(x, y, w, h);
     FillRound(g, RectF(x, y, w, h), 8, hover ? Color(255, 40, 44, 62) : Color(255, 30, 33, 46));
     StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, hover ? Color(140, 180, 158, 255) : Color(70, 255, 255, 255), 1.f);
@@ -332,7 +343,7 @@ inline void Slider(Graphics& g, float x, float y, float w, const wchar_t* label,
     }
 }
 
-inline void SliderReset(Graphics& g, float x, float y, float w, const wchar_t* label, float* v, float lo, float hi, const wchar_t* fmt, float resetVal = 1.f) {
+inline bool SliderReset(Graphics& g, float x, float y, float w, const wchar_t* label, float* v, float lo, float hi, const wchar_t* fmt, float resetVal = 1.f) {
     const float bw = 64.f;
     Slider(g, x, y, w - bw - 8.f, label, v, lo, hi, fmt);
     float rx = x + w - bw;
@@ -340,12 +351,13 @@ inline void SliderReset(Graphics& g, float x, float y, float w, const wchar_t* l
     FillRound(g, RectF(rx, y, bw, 48.f), 8, hov ? Accent(255) : Color(255, 40, 44, 64));
     StrokeRound(g, RectF(rx + 0.5f, y + 0.5f, bw - 1.f, 47.f), 8, hov ? Color(255, 236, 232, 255) : Color(120, 155, 136, 255), hov ? 1.5f : 1.f);
     Text(g, T(L"重置", L"重置", L"Reset"), RectF(rx, y, bw, 48.f), TextC(), g_fontSB, true);
-    if (Clicked(rx, y, bw, 48.f) && v) { if (g_editFloatPtr == v) CancelNumericEdit(); *v = resetVal; }
+    if (Clicked(rx, y, bw, 48.f) && v) { if (g_editFloatPtr == v) CancelNumericEdit(); *v = resetVal; return true; }
+    return false;
 }
 
 inline void NumericInputReset(Graphics& g, float x, float y, float w, const wchar_t* label, float* v, float editLo, float editHi, float resetVal = 1.f, const wchar_t* prefix = L"x") {
     const float bw = 64.f, cardW = w - bw - 8.f, h = 48.f;
-    RegisterRow(2, nullptr, v, editLo, std::min(editHi, 100.f));
+    NextRowId();
     bool editing = (g_editFloatPtr == v), hover = MouseIn(x, y, cardW, h);
     FillRound(g, RectF(x, y, cardW, h), 8, editing ? Color(255, 52, 42, 92) : (hover ? Color(255, 40, 44, 62) : Color(255, 30, 33, 46)));
     StrokeRound(g, RectF(x + 0.5f, y + 0.5f, cardW - 1.f, h - 1.f), 8, editing ? Color(255, 180, 158, 255) : Color(70, 255, 255, 255), editing ? 1.5f : 1.f);
@@ -361,6 +373,7 @@ inline void NumericInputReset(Graphics& g, float x, float y, float w, const wcha
     else swprintf(disp, 64, L"%ls%.2f", prefix, *v);
     Text(g, disp, RectF(ix + 6.f, iy, iw - 12.f, ih), editing ? TextC() : ValueC(), g_fontSB, true);
     if (Clicked(x, y, cardW, h)) {
+        g_editClickedThisFrame = true;
         if (editing) CommitNumericEdit();
         else {
             CommitNumericEdit();
@@ -381,7 +394,7 @@ inline void NumericInputReset(Graphics& g, float x, float y, float w, const wcha
 
 inline bool Button(Graphics& g, float x, float y, float w, const wchar_t* label, float h = 38.f) {
     bool fire = false;
-    RegisterRow(3, nullptr, nullptr, 0.f, 0.f);
+    NextRowId();
     bool hover = MouseIn(x, y, w, h);
     FillRound(g, RectF(x, y, w, h), 8, hover ? Accent(255) : Color(255, 42, 46, 66));
     StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, hover ? Color(255, 236, 232, 255) : Color(120, 155, 136, 255), hover ? 1.5f : 1.f);

@@ -791,23 +791,37 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
                 pe.points = ue5::SafeRead<int32_t>(ps + ds::kPSPoints);
                 pe.hp01   = ue5::SafeRead<float>(ps + ds::kPSHealth01);
                 pe.downed = ue5::SafeRead<uint8_t>(ps + ds::kPSDowned) != 0;
-                // Check if owner matches localPC or pawn matches localChar
+                // Check strictly if this PlayerState belongs to the local player
                 uintptr_t psOwner = ue5::SafeRead<uintptr_t>(ps + ds::kActorOwner);
-                if (psOwner == ws.localPC || (ws.localChar && pe.pawn == ws.localChar) || i == 0) {
-                    if (!ws.localPS || psOwner == ws.localPC || (ws.localChar && pe.pawn == ws.localChar)) {
-                        ws.localPS = ps;
-                        ws.points = pe.points;
-                        ws.maxHp = 100.f;
-                        ws.hp = std::max(0.f, std::min(1.f, pe.hp01)) * 100.f;
-                        pe.isLocal = true;
-                        if (!pe.pawn && ws.localChar) pe.pawn = ws.localChar;
-                    }
+                bool matchesLocal = (ws.localPS && ps == ws.localPS) ||
+                                    (ws.localPC && psOwner == ws.localPC) ||
+                                    (ws.localChar && pe.pawn == ws.localChar);
+                if (matchesLocal) {
+                    ws.localPS = ps;
+                    ws.points = pe.points;
+                    ws.maxHp = 100.f;
+                    ws.hp = std::max(0.f, std::min(1.f, pe.hp01)) * 100.f;
+                    pe.isLocal = true;
+                    if (!pe.pawn && ws.localChar) pe.pawn = ws.localChar;
                 }
                 if (pe.pawn && ue5::GetActorLocation(pe.pawn, pe.pos)) {
                     pe.hasPos = true;
                     pe.distM = (float)((pe.pos - refPos).Length() * 0.01);
                 }
                 ws.players.push_back(std::move(pe));
+            }
+            // Solo / Host fallback only when no player matched localPC/localChar yet
+            if (ws.isHost && !ws.players.empty()) {
+                bool anyLocal = false;
+                for (const auto& p : ws.players) if (p.isLocal) { anyLocal = true; break; }
+                if (!anyLocal) {
+                    auto& p0 = ws.players[0];
+                    p0.isLocal = true;
+                    ws.localPS = p0.ps;
+                    ws.points = p0.points;
+                    ws.maxHp = 100.f;
+                    ws.hp = std::max(0.f, std::min(1.f, p0.hp01)) * 100.f;
+                }
             }
         }
     }
@@ -972,7 +986,6 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
             } else if (cls == GCls.clsZAirCrate) {
                 if (ue5::SafeRead<uint8_t>(a + ds::kAirCratePresent) == 0) continue;
                 s.kind = PSK_AIRCRATE;
-                s.bLooted = ue5::SafeRead<uint8_t>(a + ds::kLootCacheLooted) != 0;
             }
             propSpots.push_back(std::move(s));
         }

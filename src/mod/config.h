@@ -119,7 +119,6 @@ struct Config {
     // ---- 6. Enemy Management (No Wave / No Loop) ----
     float enemyHpMul        = 1.f;
     float enemySpeedMul     = 1.f;
-    float enemyDmgMul       = 1.f;
     bool  oneHitKill        = false;
     bool  freezeEnemies     = false;
     bool  autoClear         = false;
@@ -136,7 +135,6 @@ struct Config {
     float playerSpeedMul  = 1.f;
     float jumpMul         = 1.f;
     float gravityScale    = 1.f;
-    float pointsMul       = 1.f;
     bool  infPoints       = false;
     bool  timeScaleOn     = false;
     float timeScale       = 1.f;
@@ -154,9 +152,6 @@ struct Config {
     float tpDist          = 3.2f;
     float tpFov           = 90.f;
     int   tpKey           = 0;
-    bool  spinView        = false;
-    float spinYawSpeed    = 360.f;
-    float spinPitch       = 89.f;
     bool  coopAllGod      = false; // Host: All-squad God Mode (blocks ApplyDamage & SetHealth01 for all players)
     bool  coopAutoRevive  = false; // Host: Auto-revive downed teammates
     bool  coopAllInfAmmo  = false; // Host: Refill squad ammo & grenades continuously
@@ -309,7 +304,6 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
 
         { "enemyHpMul", CF_FLOAT, &C.enemyHpMul, 0.05f, 9999999.f },
         { "enemySpeedMul", CF_FLOAT, &C.enemySpeedMul, 0.1f, 5.f },
-        { "enemyDmgMul", CF_FLOAT, &C.enemyDmgMul, 0.f, 2.f },
         { "oneHitKill", CF_BOOL, &C.oneHitKill, 0, 1 },
         { "freezeEnemies", CF_BOOL, &C.freezeEnemies, 0, 1 },
         { "autoClear", CF_BOOL, &C.autoClear, 0, 1 },
@@ -324,7 +318,6 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
         { "playerSpeedMul", CF_FLOAT, &C.playerSpeedMul, 1.f, 20.f },
         { "jumpMul", CF_FLOAT, &C.jumpMul, 0.5f, 5.f },
         { "gravityScale", CF_FLOAT, &C.gravityScale, 0.1f, 2.f },
-        { "pointsMul", CF_FLOAT, &C.pointsMul, 0.1f, 100.f },
         { "infPoints", CF_BOOL, &C.infPoints, 0, 1 },
         { "timeScaleOn", CF_BOOL, &C.timeScaleOn, 0, 1 },
         { "timeScale", CF_FLOAT, &C.timeScale, 0.15f, 3.f },
@@ -372,7 +365,7 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
 }
 
 enum class ConfigRead { Loaded, Missing, Invalid, Error };
-inline ConfigRead ReadConfigFile(const wchar_t* path, bool validateOnly) {
+inline ConfigRead ReadConfigFile(const wchar_t* path, bool validateOnly, bool requireAllKeys = true) {
     FILE* f = _wfopen(path, L"rb");
     if (!f) return errno == ENOENT ? ConfigRead::Missing : ConfigRead::Error;
     // Field pointers refer to live settings. Defer every assignment until EOF.
@@ -381,7 +374,7 @@ inline ConfigRead ReadConfigFile(const wchar_t* path, bool validateOnly) {
     bool valid = true;
     bool firstLine = true, marked = false, complete = false;
     std::vector<const void*> seen;
-    char line[256];
+    char line[1024];
     for (int ch = fgetc(f); valid && ch != EOF; ch = fgetc(f)) {
         size_t n = 0;
         while (ch != EOF && ch != '\n') {
@@ -437,7 +430,10 @@ inline ConfigRead ReadConfigFile(const wchar_t* path, bool validateOnly) {
     if (fclose(f) != 0) readError = true;
     if (readError) return ConfigRead::Error;
     if (!valid || pending.empty() || (marked && !complete)) return ConfigRead::Invalid;
-    if (validateOnly) return seen.size() == GetCfgTable().size() ? ConfigRead::Loaded : ConfigRead::Invalid;
+    if (validateOnly) {
+        if (requireAllKeys) return seen.size() == GetCfgTable().size() ? ConfigRead::Loaded : ConfigRead::Invalid;
+        return ConfigRead::Loaded;
+    }
     for (const auto& change : pending) {
         const auto& e = *change.field;
         if (e.kind == CF_BOOL) *(bool*)e.ptr = change.value != 0;
@@ -474,8 +470,8 @@ inline bool SaveConfig(bool* backupFailed = nullptr) {
     // Only complete, parseable files may replace the recovery copy.
     const std::wstring backup = dest + L".bak";
     const std::wstring staged = std::wstring(temp) + L".bak";
-    if (ok) ok = (ReadConfigFile(temp, true) == ConfigRead::Loaded);
-    bool rotate = ok && (ReadConfigFile(dest.c_str(), true) == ConfigRead::Loaded);
+    if (ok) ok = (ReadConfigFile(temp, true, true) == ConfigRead::Loaded);
+    bool rotate = ok && (ReadConfigFile(dest.c_str(), true, false) == ConfigRead::Loaded);
     if (rotate) ok = CopyFileW(dest.c_str(), staged.c_str(), TRUE) != FALSE;
     if (!ok || !MoveFileExW(temp, dest.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         DeleteFileW(temp);
