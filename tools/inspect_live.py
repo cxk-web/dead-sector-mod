@@ -15,9 +15,9 @@ psapi.EnumProcessModulesEx.argtypes = [wt.HANDLE, ctypes.c_void_p, wt.DWORD, cty
 psapi.GetModuleInformation.argtypes = [wt.HANDLE, wt.HMODULE, ctypes.POINTER(MODULEINFO), wt.DWORD]
 
 class LiveUE5:
-    RVA_GNAMES_BLOCKS = 0x8C8C2D0
-    RVA_GOBJECTS      = 0x8D5A720
-    RVA_GWORLD        = 0x8EE8208
+    RVA_GNAMES_BLOCKS = 0x8F8C6D0
+    RVA_GOBJECTS      = 0x905AB60
+    RVA_GWORLD        = 0x91E8AC8
 
     def __init__(self):
         pid = next(p.info['pid'] for p in psutil.process_iter(['pid', 'name'])
@@ -110,7 +110,7 @@ if __name__ == '__main__':
     ue.dump_struct_prop('ZWeaponState', 'Ammo')
 
     gs = [x for x in ue.inst.get('ZGameState', []) if not ue.gon(x).startswith('Default__')][0]
-    print(f'\nZGameState @ 0x{gs:X}: Round={ue.i32(gs+0x400)} EnemiesLeft={ue.i32(gs+0x418)} RoundEnemies={ue.i32(gs+0x41C)} bFieldPower={ue.u8(gs+0x5A5)}')
+    print(f'\nZGameState @ 0x{gs:X}: Round={ue.i32(gs+0x448)} EnemiesLeft={ue.i32(gs+0x460)} RoundEnemies={ue.i32(gs+0x464)} bFieldPower={ue.u8(gs+0x639)}')
 
     em_list = [x for x in ue.inst.get('ZEnemyManager', []) if not ue.gon(x).startswith('Default__')]
     enemy_set = set(ue.inst.get('ZEnemy', []))

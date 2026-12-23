@@ -75,7 +75,7 @@ inline const std::vector<ColorItemDef>& GetColorItems() {
 
 inline void DrawCardBox(Graphics& g, float x, float y, float w, float h) {
     FillRound(g, RectF(x, y, w, h), 10.f, CardBg());
-    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1.f, h - 1.f), 10.f, Color(55, 198, 178, 255), 1.f);
+    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1.f, h - 1.f), 10.f, Color(165, 37, 42, 53), 1.f);
 }
 
 inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw, float ch, const WorldSnap& ws) {
@@ -334,13 +334,13 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
     }
 
     // =========================================================================
-    // PAGE 6: Field Upgrades (Replaces Cards — 33 ZFieldUpgradeRow items!)
+    // PAGE 6: Field Upgrades (Replaces Cards — 40 ZFieldUpgradeRow items in CL-18352!)
     // =========================================================================
     else if (page == PAGE_UPGRADES) {
         // Left column: Category filter + paginated SelectButton list
         DrawCardBox(g, cx, cy, lw, ch - 8.f);
         float y = cy + 14.f, x = cx + 14.f, w = lw - 28.f;
-        SectionTitle(g, x, y, w, T(L"战地升级库（共 33 项）", L"戰地升級庫（共 33 項）", L"Field Upgrades (33)")); y += 32.f;
+        SectionTitle(g, x, y, w, T(L"战地升级库（共 40 项）", L"戰地升級庫（共 40 項）", L"Field Upgrades (40)")); y += 32.f;
 
         const wchar_t* cats[6] = {
             T(L"全部", L"全部", L"All"),
@@ -356,7 +356,7 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         y += 38.f;
 
         std::vector<int> filtered;
-        for (int i = 0; i < 33; ++i) {
+        for (int i = 0; i < ds_i18n::kFieldUpgradeCount; ++i) {
             if (g_upCatFilter == 0 || ds_i18n::kFieldUpgrades[i].cat == (uint8_t)(g_upCatFilter - 1)) {
                 filtered.push_back(i);
             }
@@ -368,14 +368,14 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         int start = g_upPage * perPage;
         int end   = std::min((int)filtered.size(), start + perPage);
         for (int idx = start; idx < end; ++idx) {
-            int uid = filtered[idx];
-            const auto& u = ds_i18n::kFieldUpgrades[uid];
-            int stk = ws.upgradeStacks[uid];
+            int rowIdx = filtered[idx];
+            const auto& u = ds_i18n::kFieldUpgrades[rowIdx];
+            int stk = (u.id < ds_i18n::kMaxUpgradeId) ? ws.upgradeStacks[u.id] : 0;
             wchar_t rowTxt[128];
             const wchar_t* unm = T(u.scName, u.tcName, u.enName);
             if (stk > 0) swprintf(rowTxt, 128, L"%ls  [x%d]", unm, stk);
             else         swprintf(rowTxt, 128, L"%ls", unm);
-            if (SelectButton(g, x, y, w, rowTxt, g_upSelId == uid, 34.f)) g_upSelId = uid;
+            if (SelectButton(g, x, y, w, rowTxt, g_upSelId == rowIdx, 34.f)) g_upSelId = rowIdx;
             y += 38.f;
         }
 
@@ -392,27 +392,29 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         float ry = cy + 14.f, rix = rx + 14.f, riw = rw - 28.f;
         SectionTitle(g, rix, ry, riw, T(L"战地升级详情（两步防误触）", L"戰地升級詳情（兩步防誤觸）", L"Upgrade Preview")); ry += 36.f;
 
-        int sid = std::max(0, std::min(32, g_upSelId));
-        const auto& sel = ds_i18n::kFieldUpgrades[sid];
+        int sidx = std::max(0, std::min(ds_i18n::kFieldUpgradeCount - 1, g_upSelId));
+        const auto& sel = ds_i18n::kFieldUpgrades[sidx];
+        int realId = (int)sel.id;
+        int curStk = (realId < ds_i18n::kMaxUpgradeId) ? ws.upgradeStacks[realId] : 0;
         Text(g, T(sel.scName, sel.tcName, sel.enName), RectF(rix, ry, riw, 34.f), ValueC(), g_fontB); ry += 38.f;
 
         const wchar_t* rarStr = sel.rar == 0 ? T(L"普通", L"普通", L"Common")
                               : (sel.rar == 1 ? T(L"稀有", L"稀有", L"Rare") : T(L"史诗", L"史詩", L"Epic"));
         wchar_t metaBuf[128];
         swprintf(metaBuf, 128, T(L"编号 #%d  |  品质：%ls  |  当前叠层：x%d", L"編號 #%d  |  品質：%ls  |  目前疊層：x%d", L"ID #%d  |  Rarity: %ls  |  Stacks: x%d"),
-                 sid, rarStr, ws.upgradeStacks[sid]);
+                 realId, rarStr, curStk);
         Text(g, metaBuf, RectF(rix, ry, riw, 24.f), SecC(), g_fontS); ry += 32.f;
         TextWrap(g, T(sel.scDesc, sel.tcDesc, sel.enDesc), RectF(rix, ry, riw, 86.f), TextC(), g_font); ry += 96.f;
 
         float bw3 = (riw - 16.f) / 3.f;
         if (Button(g, rix, ry, bw3, T(L"拿取 +1 层", L"拿取 +1 層", L"Grant +1"), 40.f)) {
-            QueueJob(JOB_GIVE_UPGRADE, sid);
+            QueueJob(JOB_GIVE_UPGRADE, realId);
         }
         if (Button(g, rix + bw3 + 8.f, ry, bw3, T(L"叠加 +5 层", L"疊加 +5 層", L"Grant +5"), 40.f)) {
-            QueueJob(JOB_GIVE_UPGRADE_MULTI, (5 << 8) | sid);
+            QueueJob(JOB_GIVE_UPGRADE_MULTI, (5 << 8) | realId);
         }
         if (Button(g, rix + (bw3 + 8.f) * 2.f, ry, bw3, T(L"叠加 +10 层", L"疊加 +10 層", L"Grant +10"), 40.f)) {
-            QueueJob(JOB_GIVE_UPGRADE_MULTI, (10 << 8) | sid);
+            QueueJob(JOB_GIVE_UPGRADE_MULTI, (10 << 8) | realId);
         }
         ry += 52.f;
         SectionTitle(g, rix, ry, riw, T(L"快捷发放与重置工具", L"快捷發放與重置工具", L"Quick Upgrade Actions")); ry += 34.f;
@@ -424,7 +426,7 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
             QueueJob(JOB_TRIGGER_DRAFT);
         }
         ry += 44.f;
-        if (Button(g, rix, ry, riw, T(L"一键拿取全部 33 项战地升级", L"一鍵拿取全部 33 項戰地升級", L"Grant All 33 Field Upgrades"), 38.f)) {
+        if (Button(g, rix, ry, riw, T(L"一键拿取全部 40 项战地升级", L"一鍵拿取全部 40 項戰地升級", L"Grant All 40 Field Upgrades"), 38.f)) {
             QueueJob(JOB_ALL_UPGRADES);
         }
         ry += 44.f;
@@ -879,8 +881,8 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
 
         for (int i = start; i < end; ++i) {
             bool sel = (g_colorSelIdx == i), hov = MouseIn(x, y, w, 34.f);
-            FillRound(g, RectF(x, y, w, 34.f), 7.f, sel ? Color(255, 62, 50, 118) : (hov ? Color(255, 42, 46, 66) : Color(255, 30, 33, 46)));
-            StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1.f, 33.f), 7.f, sel ? Accent(255) : Color(65, 255, 255, 255), sel ? 1.5f : 1.f);
+            FillRound(g, RectF(x, y, w, 34.f), 7.f, sel ? Color(255, 34, 44, 62) : (hov ? Color(255, 38, 43, 54) : Color(255, 28, 32, 40)));
+            StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1.f, 33.f), 7.f, sel ? Accent(215) : Color(130, 45, 51, 64), sel ? 1.3f : 1.f);
             Text(g, T(items[i].sc, items[i].tc, items[i].en), RectF(x + 12.f, y, w - 76.f, 34.f), TextC(), g_fontS);
             FillRound(g, RectF(x + w - 52.f, y + 6.f, 40.f, 22.f), 5.f, RgbColor(*items[i].ptr));
             StrokeRound(g, RectF(x + w - 52.f, y + 6.f, 40.f, 22.f), 5.f, Color(180, 255, 255, 255), 1.f);
@@ -1191,17 +1193,18 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         y += 48.f;
 
         // Current selected Field Upgrade preview
-        int sid = std::max(0, std::min(32, g_upSelId));
-        const auto& upSel = ds_i18n::kFieldUpgrades[sid];
+        int sidx = std::max(0, std::min(ds_i18n::kFieldUpgradeCount - 1, g_upSelId));
+        const auto& upSel = ds_i18n::kFieldUpgrades[sidx];
+        int upRealId = (int)upSel.id;
         wchar_t upHdr[160];
         swprintf(upHdr, 160, T(L"战地升级当前选中：%ls", L"戰地升級目前選中：%ls", L"Selected Upgrade: %ls"),
                  T(upSel.scName, upSel.tcName, upSel.enName));
         Text(g, upHdr, RectF(x, y, w, 24.f), ValueC(), g_fontS); y += 28.f;
         if (Button(g, x, y, hw, T(L"发给选中队友", L"發給選中隊友", L"Grant to Selected"), 36.f) && selPlayerPS) {
-            QueueJob(JOB_COOP_GIVE_UPGRADE_ONE, sid, {}, selPlayerPS);
+            QueueJob(JOB_COOP_GIVE_UPGRADE_ONE, upRealId, {}, selPlayerPS);
         }
         if (Button(g, x + hw + 10.f, y, hw, T(L"全队一键发放", L"全隊一鍵發放", L"Grant to All Squad"), 36.f)) {
-            QueueJob(JOB_COOP_GIVE_UPGRADE_ALL, sid);
+            QueueJob(JOB_COOP_GIVE_UPGRADE_ALL, upRealId);
         }
         y += 50.f;
 

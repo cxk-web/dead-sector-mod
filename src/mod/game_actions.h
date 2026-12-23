@@ -132,8 +132,9 @@ inline WeaponBallistics GetWeaponBallisticsMT(uintptr_t wcomp) {
     uint8_t fm = ue5::SafeRead<uint8_t>(def + ds::kWepDefFireModel);
     out.fireModel = fm;
     if (fm == 0) {
-        using GetAmmoFn = void*(__fastcall*)(void*, int32_t);
-        uintptr_t ammo = (uintptr_t)((GetAmmoFn)(ue5::g_base + ds::kRvaGetWeaponAmmoDef))((void*)def, 0);
+        using GetRuntimeFn = void*(__fastcall*)(void*, int32_t);
+        uintptr_t rt = (uintptr_t)((GetRuntimeFn)(ue5::g_base + ds::kRvaGetWeaponRuntime))((void*)wcomp, (int32_t)curSlot);
+        uintptr_t ammo = rt ? (rt + ds::kWeaponRuntimeAmmoOff) : 0;
         if (ue5::CanRead(ammo, ds::kAmmoDefSyncWindow + 4)) {
             float mv   = ue5::SafeRead<float>(ammo + ds::kAmmoDefMuzzleVel);
             float ret  = ue5::SafeRead<float>(ammo + ds::kAmmoDefRetained100m);
@@ -257,7 +258,7 @@ struct ScopedDevFlag {
 // ---- Official Field Upgrade Application (ZPlayerMetaComponent::ServerPickDraft_Core 0x57A8880) ----
 // Calls the FULL ServerPickDraft_Core path so multicast delegate 0x1489360E0 fires and applies real stats!
 inline bool ApplyFieldUpgradeMT(uintptr_t meta, uint8_t upgradeId) {
-    if (!meta || !ue5::IsLiveUObject(meta) || upgradeId >= 33 || !ue5::g_base) return false;
+    if (!meta || !ue5::IsLiveUObject(meta) || upgradeId >= ds_i18n::kMaxUpgradeId || !ue5::g_base) return false;
     using PickDraftFn = uint8_t(__fastcall*)(void*, int32_t, int32_t);
     auto pickDraft = (PickDraftFn)(ue5::g_base + ds::kRvaZMetaPickDraft);
 
@@ -302,10 +303,10 @@ inline void TriggerDraftMT(uintptr_t meta, int round) {
 }
 
 // ---- Official Field Upgrade Reset (ZPlayerMetaComponent::RebuildModStats 0x593C4C0 + RefreshAndRep 0x59329B0) ----
-// Preserves class passive & permanent meta unlocks while cleanly clearing all 33 in-match field upgrades!
+// Preserves class passive & permanent meta unlocks while cleanly clearing all in-match field upgrades!
 inline bool ResetFieldUpgradesMT(uintptr_t meta) {
     if (!meta || !ue5::IsLiveUObject(meta) || !ue5::g_base) return false;
-    for (int i = 0; i < 33; ++i) {
+    for (int i = 0; i < ds_i18n::kMaxUpgradeId; ++i) {
         ue5::SafeWrite<int32_t>(meta + ds::kMetaUpgradeStacks + (uintptr_t)i * 4, 0);
     }
     ue5::SafeWrite<int32_t>(meta + ds::kMetaPickedHistory + 8, 0); // PickedHistory.Num = 0
@@ -317,7 +318,7 @@ inline bool ResetFieldUpgradesMT(uintptr_t meta) {
 
     {
         std::lock_guard<std::mutex> lk(g_snapMtx);
-        for (int i = 0; i < 33; ++i) g_worldSnap.upgradeStacks[i] = 0;
+        for (int i = 0; i < ds_i18n::kMaxUpgradeId; ++i) g_worldSnap.upgradeStacks[i] = 0;
     }
     return true;
 }
@@ -652,8 +653,9 @@ inline void ApplyWeaponTuningMT(uintptr_t localChar, bool forceRestore = false) 
 
         // 3) Ballistic MothAmmoDef tuning (High-Velocity / Zero Drag / Super Penetration Budget)
         if (fireModel == 0 && ue5::g_base && needAmmoMod) {
-            using GetAmmoFn = void*(__fastcall*)(void*, int32_t);
-            uintptr_t ammo = (uintptr_t)((GetAmmoFn)(ue5::g_base + ds::kRvaGetWeaponAmmoDef))((void*)def, 0);
+            using GetRuntimeFn = void*(__fastcall*)(void*, int32_t);
+            uintptr_t rt = (uintptr_t)((GetRuntimeFn)(ue5::g_base + ds::kRvaGetWeaponRuntime))((void*)wcomp, i);
+            uintptr_t ammo = rt ? (rt + ds::kWeaponRuntimeAmmoOff) : 0;
             if (ue5::CanRead(ammo, ds::kAmmoDefMaxHops + 4)) {
                 auto ait = g_ammoBase.find(ammo);
                 if (ait == g_ammoBase.end()) {
@@ -1607,15 +1609,15 @@ inline void ProcessMtJobs(const WorldSnap& ws) {
                 }
                 break;
             case JOB_RANDOM_UPGRADE: {
-                uint8_t rid = (uint8_t)(GetTickCount() % 33);
+                uint8_t rid = ds_i18n::kFieldUpgrades[GetTickCount() % ds_i18n::kFieldUpgradeCount].id;
                 if (ApplyFieldUpgradeMT(ws.localMeta, rid)) {
                     ShowToast(T(L"已随机获取战地升级", L"已隨機獲得戰地升級", L"Random Field Upgrade applied"));
                 }
                 break;
             }
             case JOB_ALL_UPGRADES:
-                for (uint8_t i = 0; i < 33; ++i) ApplyFieldUpgradeMT(ws.localMeta, i);
-                ShowToast(T(L"全部 33 项战地升级已发放", L"全部 33 項戰地升級已發放", L"All 33 Field Upgrades granted"));
+                for (int i = 0; i < ds_i18n::kFieldUpgradeCount; ++i) ApplyFieldUpgradeMT(ws.localMeta, ds_i18n::kFieldUpgrades[i].id);
+                ShowToast(T(L"全部 40 项战地升级已发放", L"全部 40 項戰地升級已發放", L"All 40 Field Upgrades granted"));
                 break;
             case JOB_TRIGGER_DRAFT:
                 TriggerDraftMT(ws.localMeta, ws.round > 0 ? ws.round : 1);
@@ -2047,8 +2049,8 @@ inline void __fastcall HookPSApplyDamage(void* self, float dmg01, void* a3, void
 
 inline bool InstallPSApplyDamageHook() {
     if (!ue5::g_base) return false;
-    static const uint8_t kPro[9] = { 0xF3, 0x0F, 0x11, 0x4C, 0x24, 0x10, 0x53, 0x41, 0x54 };
-    return ue5::InstallInlineHook(g_psApplyDamageHook, ue5::g_base + ds::kRvaZPSApplyDamage, (void*)&HookPSApplyDamage, 9, kPro, sizeof(kPro));
+    static const uint8_t kPro[8] = { 0xF3, 0x0F, 0x11, 0x4C, 0x24, 0x10, 0x53, 0x57 };
+    return ue5::InstallInlineHook(g_psApplyDamageHook, ue5::g_base + ds::kRvaZPSApplyDamage, (void*)&HookPSApplyDamage, 8, kPro, sizeof(kPro));
 }
 
 // ---- ZPlayerState::SetHealth01 Hook (0x54C7890, stealLen=10) — Blocks ALL direct Boss/Hazard HP drops for Local & Squad! ----
@@ -2088,7 +2090,7 @@ inline float __fastcall HookMoveGetMaxSpeed(void* mv) {
 
 inline bool InstallMoveMaxSpeedHook() {
     if (!ue5::g_base) return false;
-    static const uint8_t kPro[6] = { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57 };
+    static const uint8_t kPro[6] = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x30 };
     return ue5::InstallInlineHook(g_moveMaxSpeedHook, ue5::g_base + ds::kRvaZMoveGetMaxSpeed, (void*)&HookMoveGetMaxSpeed, 6, kPro, sizeof(kPro));
 }
 
@@ -2140,8 +2142,8 @@ inline void __fastcall HookBodyApplyHit(void* bodyState, void* hitDesc, void* pa
 
 inline bool InstallBodyApplyHitHook() {
     if (!ue5::g_base) return false;
-    static const uint8_t kPro[9] = { 0x40, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x41, 0x57 };
-    return ue5::InstallInlineHook(g_bodyApplyHitHook, ue5::g_base + ds::kRvaBodyApplyHit, (void*)&HookBodyApplyHit, 9, kPro, sizeof(kPro));
+    static const uint8_t kPro[8] = { 0x40, 0x55, 0x56, 0x57, 0x41, 0x55, 0x41, 0x56 };
+    return ue5::InstallInlineHook(g_bodyApplyHitHook, ue5::g_base + ds::kRvaBodyApplyHit, (void*)&HookBodyApplyHit, 8, kPro, sizeof(kPro));
 }
 
 // ---- APlayerController::TickActor Hook (0x3CC5330, stealLen=9) — Runs EVEN While ESC Paused! ----
@@ -2315,8 +2317,8 @@ inline void __fastcall HookZCharTick(void* self, float dt) {
 
 inline bool InstallGameTickHook() {
     if (!ue5::g_base) return false;
-    static const uint8_t kPro[6] = { 0x48, 0x8B, 0xC4, 0x55, 0x53, 0x57 };
-    return ue5::InstallInlineHook(g_charTickHook, ue5::g_base + ds::kRvaZCharTick, (void*)&HookZCharTick, 10, kPro, sizeof(kPro));
+    static const uint8_t kPro[9] = { 0x48, 0x8B, 0xC4, 0x55, 0x57, 0x48, 0x8D, 0x68, 0xA1 };
+    return ue5::InstallInlineHook(g_charTickHook, ue5::g_base + ds::kRvaZCharTick, (void*)&HookZCharTick, 9, kPro, sizeof(kPro));
 }
 
 } // namespace ds_mod

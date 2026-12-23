@@ -112,14 +112,14 @@ inline bool ReadActiveToast(std::wstring& out) {
     return false;
 }
 
-// ---- Standard MortuusMod v3.5 Dark-Glass Palette ----
-inline Color Accent(int a = 255) { return Color(a, 0x8B, 0x6C, 0xFF); }
-inline Color Panel(int a = 248)  { return Color(a, 0x12, 0x14, 0x1D); }
-inline Color CardBg(int a = 255) { return Color(a, 0x18, 0x1B, 0x26); }
-inline Color TextC(int a = 255)  { return Color(a, 255, 255, 255); }
-inline Color DimC(int a = 255)   { return Color(a, 0xE2, 0xE4, 0xF4); }
-inline Color ValueC(int a = 255) { return Color(a, 0x76, 0xEB, 0xFF); }
-inline Color SecC(int a = 255)   { return Color(a, 0xC6, 0xB2, 0xFF); }
+// ---- Soft Charcoal & Ice-Slate Palette (Linear / Raycast Eye-Comfort Dark Theme) ----
+inline Color Accent(int a = 255) { return Color(a, 0x5B, 0x8D, 0xEF); } // Muted ice-slate blue
+inline Color Panel(int a = 250)  { return Color(a, 0x11, 0x13, 0x18); } // Deep neutral charcoal
+inline Color CardBg(int a = 255) { return Color(a, 0x17, 0x1A, 0x21); } // Elevated slate card
+inline Color TextC(int a = 255)  { return Color(a, 0xE6, 0xEA, 0xF2); } // Soft off-white (no glare)
+inline Color DimC(int a = 255)   { return Color(a, 0x9A, 0xA3, 0xB5); } // Muted slate secondary
+inline Color ValueC(int a = 255) { return Color(a, 0x8A, 0xB8, 0xF8); } // Calm ice blue
+inline Color SecC(int a = 255)   { return Color(a, 0xA8, 0xB3, 0xC7); } // Cool mist section title
 inline Color RgbColor(int rgb, BYTE a = 255) {
     return Color(a, (BYTE)((rgb >> 16) & 0xFF), (BYTE)((rgb >> 8) & 0xFF), (BYTE)(rgb & 0xFF));
 }
@@ -300,22 +300,22 @@ inline std::wstring VkDisplayName(int vk) {
 
 inline void SectionTitle(Graphics& g, float x, float y, float w, const wchar_t* title) {
     Text(g, title, RectF(x + 2.f, y, w - 4.f, 24.f), SecC(), g_fontSB);
-    FillRound(g, RectF(x, y + 24.f, w, 1.f), 0.5f, Color(55, 198, 178, 255));
+    FillRound(g, RectF(x, y + 25.f, w, 1.f), 0.5f, Color(140, 42, 49, 64));
 }
 
 inline void Toggle(Graphics& g, float x, float y, float w, const wchar_t* label, bool* v) {
     NextRowId();
     float h = 38.f;
     bool hover = MouseIn(x, y, w, h);
-    FillRound(g, RectF(x, y, w, h), 8, hover ? Color(255, 42, 46, 66) : Color(255, 30, 33, 46));
-    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, hover ? Color(140, 180, 158, 255) : Color(70, 255, 255, 255), 1.f);
-    Text(g, label, RectF(x + 14, y, w - 92, h), TextC(), g_font);
+    FillRound(g, RectF(x, y, w, h), 8, hover ? Color(255, 38, 43, 54) : Color(255, 30, 34, 43));
+    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, hover ? Color(180, 91, 141, 239) : Color(140, 45, 51, 64), 1.f);
+    Text(g, label, RectF(x + 14, y, w - 92, h), *v ? TextC() : Color(255, 206, 212, 224), g_font);
     float sx = x + w - 66.f, sy = y + 7.f;
     RectF track(sx, sy, 52, 24);
-    FillRound(g, track, 12, *v ? Accent(255) : Color(255, 74, 78, 100));
-    if (!*v) StrokeRound(g, track, 12, Color(140, 200, 204, 224), 1.f);
+    FillRound(g, track, 12, *v ? Accent(240) : Color(255, 51, 58, 72));
+    if (!*v) StrokeRound(g, track, 12, Color(140, 74, 83, 102), 1.f);
     float knob = *v ? sx + 31.f : sx + 3.f;
-    SolidBrush kb(Color(255, 255, 255, 255));
+    SolidBrush kb(Color(255, 240, 244, 250));
     g.FillEllipse(&kb, (REAL)knob, (REAL)(sy + 3), (REAL)18, (REAL)18);
     if (Clicked(x, y, w, h)) { *v = !*v; }
 }
@@ -324,18 +324,18 @@ inline void Slider(Graphics& g, float x, float y, float w, const wchar_t* label,
     float h = 48.f;
     int row = NextRowId();
     bool hover = MouseIn(x, y, w, h);
-    FillRound(g, RectF(x, y, w, h), 8, hover ? Color(255, 40, 44, 62) : Color(255, 30, 33, 46));
-    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, hover ? Color(140, 180, 158, 255) : Color(70, 255, 255, 255), 1.f);
+    FillRound(g, RectF(x, y, w, h), 8, hover ? Color(255, 38, 43, 54) : Color(255, 30, 34, 43));
+    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, hover ? Color(180, 91, 141, 239) : Color(140, 45, 51, 64), 1.f);
     Text(g, label, RectF(x + 14, y + 4, w - 140, 22), TextC(), g_fontS);
     wchar_t val[64]; swprintf(val, 64, fmt, *v);
     Text(g, val, RectF(x, y + 4, w - 14, 22), ValueC(), g_fontSB, false, true);
-    RectF track(x + 14, y + 32, w - 28, 7);
-    FillRound(g, track, 3.5f, Color(255, 68, 72, 96));
+    RectF track(x + 14, y + 32, w - 28, 6);
+    FillRound(g, track, 3.f, Color(255, 48, 55, 69));
     float t = (hi > lo) ? ((*v - lo) / (hi - lo)) : 0.f;
     t = std::max(0.f, std::min(1.f, t));
-    if (t > 0.01f) FillRound(g, RectF(x + 14, y + 32, (w - 28) * t, 7), 3.5f, Accent(255));
-    SolidBrush kb(Color(255, 255, 255, 255));
-    g.FillEllipse(&kb, (REAL)(x + 14 + (w - 28) * t - 6.5f), (REAL)(y + 29.f), (REAL)13, (REAL)13);
+    if (t > 0.01f) FillRound(g, RectF(x + 14, y + 32, (w - 28) * t, 6), 3.f, Accent(240));
+    SolidBrush kb(Color(255, 240, 244, 250));
+    g.FillEllipse(&kb, (REAL)(x + 14 + (w - 28) * t - 6.5f), (REAL)(y + 28.5f), (REAL)13, (REAL)13);
     if (Clicked(x, y, w, h) || (MouseIn(x, y, w, h) && g_mdown)) { g_dragRow = row; }
     if (g_dragRow == row && g_mdown) {
         float nt = std::max(0.f, std::min(1.f, (g_mx - (x + 14)) / (w - 28)));
@@ -348,9 +348,9 @@ inline bool SliderReset(Graphics& g, float x, float y, float w, const wchar_t* l
     Slider(g, x, y, w - bw - 8.f, label, v, lo, hi, fmt);
     float rx = x + w - bw;
     bool hov = MouseIn(rx, y, bw, 48.f);
-    FillRound(g, RectF(rx, y, bw, 48.f), 8, hov ? Accent(255) : Color(255, 40, 44, 64));
-    StrokeRound(g, RectF(rx + 0.5f, y + 0.5f, bw - 1.f, 47.f), 8, hov ? Color(255, 236, 232, 255) : Color(120, 155, 136, 255), hov ? 1.5f : 1.f);
-    Text(g, T(L"重置", L"重置", L"Reset"), RectF(rx, y, bw, 48.f), TextC(), g_fontSB, true);
+    FillRound(g, RectF(rx, y, bw, 48.f), 8, hov ? Color(255, 44, 53, 70) : Color(255, 30, 34, 43));
+    StrokeRound(g, RectF(rx + 0.5f, y + 0.5f, bw - 1.f, 47.f), 8, hov ? Accent(210) : Color(140, 48, 55, 69), hov ? 1.2f : 1.f);
+    Text(g, T(L"重置", L"重置", L"Reset"), RectF(rx, y, bw, 48.f), hov ? TextC() : DimC(), g_fontS, true);
     if (Clicked(rx, y, bw, 48.f) && v) { if (g_editFloatPtr == v) CancelNumericEdit(); *v = resetVal; return true; }
     return false;
 }
@@ -359,14 +359,14 @@ inline void NumericInputReset(Graphics& g, float x, float y, float w, const wcha
     const float bw = 64.f, cardW = w - bw - 8.f, h = 48.f;
     NextRowId();
     bool editing = (g_editFloatPtr == v), hover = MouseIn(x, y, cardW, h);
-    FillRound(g, RectF(x, y, cardW, h), 8, editing ? Color(255, 52, 42, 92) : (hover ? Color(255, 40, 44, 62) : Color(255, 30, 33, 46)));
-    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, cardW - 1.f, h - 1.f), 8, editing ? Color(255, 180, 158, 255) : Color(70, 255, 255, 255), editing ? 1.5f : 1.f);
+    FillRound(g, RectF(x, y, cardW, h), 8, editing ? Color(255, 32, 42, 60) : (hover ? Color(255, 38, 43, 54) : Color(255, 30, 34, 43)));
+    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, cardW - 1.f, h - 1.f), 8, editing ? Accent(220) : Color(140, 45, 51, 64), editing ? 1.4f : 1.f);
     Text(g, label, RectF(x + 14.f, y, cardW - 185.f, h), TextC(), g_font);
     const float iw = 154.f;
     float ix = x + cardW - iw - 10.f, iy = y + 7.f, ih = 34.f;
     bool ihov = MouseIn(ix, iy, iw, ih);
-    FillRound(g, RectF(ix, iy, iw, ih), 7.f, editing ? Color(255, 44, 36, 82) : (ihov ? Color(255, 36, 40, 58) : Color(255, 20, 22, 34)));
-    StrokeRound(g, RectF(ix + 0.5f, iy + 0.5f, iw - 1.f, ih - 1.f), 7.f, editing ? Accent(255) : (ihov ? ValueC() : Color(120, 150, 175, 210)), editing ? 1.8f : 1.1f);
+    FillRound(g, RectF(ix, iy, iw, ih), 7.f, editing ? Color(255, 24, 31, 44) : (ihov ? Color(255, 28, 33, 44) : Color(255, 20, 23, 30)));
+    StrokeRound(g, RectF(ix + 0.5f, iy + 0.5f, iw - 1.f, ih - 1.f), 7.f, editing ? Accent(240) : (ihov ? ValueC() : Color(140, 56, 65, 82)), editing ? 1.5f : 1.f);
     wchar_t disp[64];
     if (editing) swprintf(disp, 64, L"%ls%ls_", prefix, ue5::Utf8ToWide(g_editBuf).c_str());
     else if (*v >= 100.f || prefix[0] == 0) swprintf(disp, 64, L"%ls%.0f", prefix, *v);
@@ -386,9 +386,9 @@ inline void NumericInputReset(Graphics& g, float x, float y, float w, const wcha
     }
     float bx = x + w - bw;
     bool bhov = MouseIn(bx, y, bw, h);
-    FillRound(g, RectF(bx, y, bw, h), 8, bhov ? Accent(255) : Color(255, 40, 44, 64));
-    StrokeRound(g, RectF(bx + 0.5f, y + 0.5f, bw - 1.f, h - 1.f), 8, bhov ? Color(255, 236, 232, 255) : Color(120, 155, 136, 255), bhov ? 1.5f : 1.f);
-    Text(g, T(L"重置", L"重置", L"Reset"), RectF(bx, y, bw, h), TextC(), g_fontSB, true);
+    FillRound(g, RectF(bx, y, bw, h), 8, bhov ? Color(255, 44, 53, 70) : Color(255, 30, 34, 43));
+    StrokeRound(g, RectF(bx + 0.5f, y + 0.5f, bw - 1.f, h - 1.f), 8, bhov ? Accent(210) : Color(140, 48, 55, 69), bhov ? 1.2f : 1.f);
+    Text(g, T(L"重置", L"重置", L"Reset"), RectF(bx, y, bw, h), bhov ? TextC() : DimC(), g_fontS, true);
     if (Clicked(bx, y, bw, h) && v) { if (g_editFloatPtr == v) CancelNumericEdit(); *v = resetVal; }
 }
 
@@ -396,21 +396,21 @@ inline bool Button(Graphics& g, float x, float y, float w, const wchar_t* label,
     bool fire = false;
     NextRowId();
     bool hover = MouseIn(x, y, w, h);
-    FillRound(g, RectF(x, y, w, h), 8, hover ? Accent(255) : Color(255, 42, 46, 66));
-    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, hover ? Color(255, 236, 232, 255) : Color(120, 155, 136, 255), hover ? 1.5f : 1.f);
-    Text(g, label, RectF(x + 8, y, w - 16, h), TextC(), g_fontSB, true);
+    FillRound(g, RectF(x, y, w, h), 8, hover ? Color(255, 44, 56, 78) : Color(255, 33, 38, 49));
+    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, hover ? Accent(220) : Color(150, 56, 64, 80), hover ? 1.3f : 1.f);
+    Text(g, label, RectF(x + 8, y, w - 16, h), hover ? Color(255, 242, 246, 255) : TextC(), g_fontSB, true);
     if (Clicked(x, y, w, h)) { fire = true; }
     return fire;
 }
 
 inline bool SelectButton(Graphics& g, float x, float y, float w, const wchar_t* label, bool selected, float h = 34.f) {
     bool hover = MouseIn(x, y, w, h);
-    Color bg = selected ? Color(255, 68, 54, 128) : (hover ? Color(255, 48, 52, 76) : Color(255, 34, 38, 54));
-    Color bd = selected ? Color(255, 198, 178, 255) : (hover ? Color(220, 210, 200, 255) : Color(100, 145, 136, 220));
+    Color bg = selected ? Color(255, 34, 44, 62) : (hover ? Color(255, 38, 43, 54) : Color(255, 28, 32, 40));
+    Color bd = selected ? Accent(210) : (hover ? Color(170, 74, 86, 108) : Color(130, 45, 51, 64));
     FillRound(g, RectF(x, y, w, h), 7, bg);
-    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 7, bd, selected ? 1.8f : 1.f);
-    if (selected) FillRound(g, RectF(x + 4.f, y + 6.f, 4.f, h - 12.f), 2.f, ValueC());
-    Text(g, label, RectF(x + 14.f, y, w - 20.f, h), selected ? TextC() : DimC(), selected ? g_fontSB : g_fontS, false);
+    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 7, bd, selected ? 1.4f : 1.f);
+    if (selected) FillRound(g, RectF(x + 4.f, y + 6.f, 3.5f, h - 12.f), 1.5f, Accent(255));
+    Text(g, label, RectF(x + 14.f, y, w - 20.f, h), selected ? TextC() : (hover ? TextC() : DimC()), selected ? g_fontSB : g_fontS, false);
     return Clicked(x, y, w, h);
 }
 
@@ -420,17 +420,17 @@ inline void SegmentedRow(Graphics& g, float x, float y, float w, const wchar_t* 
     for (int i = 0; i < count; ++i) {
         float bx = x + i * (bw + gap);
         bool act = (*sel == i), hov = MouseIn(bx, y, bw, h);
-        FillRound(g, RectF(bx, y, bw, h), 7, act ? Accent(255) : (hov ? Color(255, 52, 56, 80) : Color(255, 36, 40, 58)));
-        StrokeRound(g, RectF(bx + 0.5f, y + 0.5f, bw - 1.f, h - 1.f), 7, act ? TextC(230) : Color(100, 145, 150, 185), act ? 1.5f : 1.f);
-        Text(g, items[i], RectF(bx + 3.f, y, bw - 6.f, h), TextC(), g_fontS, true);
+        FillRound(g, RectF(bx, y, bw, h), 7, act ? Color(255, 42, 58, 86) : (hov ? Color(255, 38, 44, 56) : Color(255, 28, 32, 40)));
+        StrokeRound(g, RectF(bx + 0.5f, y + 0.5f, bw - 1.f, h - 1.f), 7, act ? Accent(235) : Color(130, 50, 58, 72), act ? 1.3f : 1.f);
+        Text(g, items[i], RectF(bx + 3.f, y, bw - 6.f, h), act ? Color(255, 240, 245, 255) : (hov ? TextC() : DimC()), act ? g_fontSB : g_fontS, true);
         if (Clicked(bx, y, bw, h)) *sel = i;
     }
 }
 
 inline void DrawHelpBadge(Graphics& g, float bx, float by, const wchar_t* tip) {
     bool hov = MouseIn(bx, by, 26.f, 26.f);
-    FillRound(g, RectF(bx, by, 26.f, 26.f), 13.f, hov ? Accent(255) : Color(255, 46, 50, 74));
-    StrokeRound(g, RectF(bx + 0.5f, by + 0.5f, 25.f, 25.f), 13.f, hov ? TextC(240) : Color(160, 178, 160, 255), 1.2f);
+    FillRound(g, RectF(bx, by, 26.f, 26.f), 13.f, hov ? Accent(230) : Color(255, 36, 41, 52));
+    StrokeRound(g, RectF(bx + 0.5f, by + 0.5f, 25.f, 25.f), 13.f, hov ? ValueC() : Color(150, 74, 84, 102), 1.f);
     Text(g, L"?", RectF(bx, by, 26.f, 26.f), TextC(), g_fontSB, true);
     if (hov && tip) { g_tooltipText = tip; g_tooltipX = bx + 32.f; g_tooltipY = by - 4.f; }
 }
@@ -438,11 +438,11 @@ inline void DrawHelpBadge(Graphics& g, float bx, float by, const wchar_t* tip) {
 inline void HotkeyBar(Graphics& g, float x, float y, float w, const wchar_t* label, int vk, bool* binding) {
     float h = 38.f;
     bool hov = MouseIn(x, y, w, h);
-    FillRound(g, RectF(x, y, w, h), 8, *binding ? Color(255, 64, 46, 118) : (hov ? Color(255, 42, 46, 66) : Color(255, 30, 33, 46)));
-    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, *binding ? Accent(255) : Color(80, 255, 255, 255), *binding ? 1.6f : 1.f);
+    FillRound(g, RectF(x, y, w, h), 8, *binding ? Color(255, 34, 46, 68) : (hov ? Color(255, 38, 43, 54) : Color(255, 30, 34, 43)));
+    StrokeRound(g, RectF(x + 0.5f, y + 0.5f, w - 1, h - 1), 8, *binding ? Accent(240) : Color(140, 45, 51, 64), *binding ? 1.4f : 1.f);
     Text(g, label, RectF(x + 14.f, y, w - 150.f, h), TextC(), g_fontS);
     std::wstring val = *binding ? T(L"请按键 (DEL清除)...", L"請按鍵 (DEL清除)...", L"Press key...") : VkDisplayName(vk);
-    Text(g, val.c_str(), RectF(x + 14.f, y, w - 28.f, h), *binding ? Color(255, 255, 220, 110) : ValueC(), g_fontSB, false, true);
+    Text(g, val.c_str(), RectF(x + 14.f, y, w - 28.f, h), *binding ? Color(255, 240, 206, 120) : ValueC(), g_fontSB, false, true);
     if (Clicked(x, y, w, h)) *binding = !*binding;
 }
 

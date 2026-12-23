@@ -2,8 +2,11 @@
 #include <cstring>
 
 // Trilingual (Simplified Chinese / Traditional Chinese / English) dictionaries
-// for DEAD SECTOR Demo (MOTH_ZOMBIES): 33 Field Upgrades, 9 Weapon Families, Props & Enemies.
+// for DEAD SECTOR Demo (MOTH_ZOMBIES): 40 Field Upgrades (CL-18352), 9 Weapon Families, Props & Enemies.
 namespace ds_i18n {
+
+constexpr int kFieldUpgradeCount = 40;
+constexpr int kMaxUpgradeId      = 46; // IDs 0..32 + 39..45 (sparse)
 
 struct UpgradeLoc {
     uint8_t id;
@@ -17,7 +20,7 @@ struct UpgradeLoc {
     const wchar_t* enDesc;
 };
 
-static const UpgradeLoc kFieldUpgrades[33] = {
+static const UpgradeLoc kFieldUpgrades[kFieldUpgradeCount] = {
     {  0, 0, 0, L"空尖弹",     L"空尖彈",     L"HOLLOW POINT",      L"武器伤害 +22%，撕裂尸潮。",                       L"武器傷害 +22%，撕裂屍潮。",                       L"+22% weapon damage. Cut through the horde." },
     {  1, 1, 0, L"疾步如飞",   L"疾步如飛",   L"FLEET FOOT",        L"移动速度 +12%，甩开尸群追击。",                   L"移動速度 +12%，甩開屍群追擊。",                   L"+12% movement speed. Stay ahead of the swarm." },
     {  2, 0, 0, L"快手换弹",   L"快手換彈",   L"SLEIGHT OF HAND",   L"基础换弹时间缩短 18%。",                          L"基礎換彈時間縮短 18%。",                          L"Reload time reduced by 18% of the base time." },
@@ -50,7 +53,14 @@ static const UpgradeLoc kFieldUpgrades[33] = {
     { 29, 3, 1, L"导体扩展",   L"導體擴展",   L"CONDUCTOR",         L"电弧传导范围 +30%（混凝土仍可阻挡）。",           L"電弧傳導範圍 +30%（混凝土仍可阻擋）。",           L"+30% shock arc range. Concrete still blocks it." },
     { 30, 2, 1, L"排爆服",     L"排爆服",     L"BOMB SUIT",         L"自身爆炸伤害降低 15%（上限 60%）。",              L"自身爆炸傷害降低 15%（上限 60%）。",              L"Reduce self-inflicted blast damage by 15% (max 60%)." },
     { 31, 4, 2, L"弹壳拾荒者", L"彈殼拾荒者", L"BRASS SCROUNGER",   L"击杀掉落战场补给的概率 +6%。",                    L"擊殺掉落戰場補給的機率 +6%。",                    L"+6% chance for a kill to drop a battlefield supply." },
-    { 32, 1, 1, L"背水一战",   L"背水一戰",   L"LAST STAND",        L"生命低于 35% 时武器伤害 +15%。",                  L"生命低於 35% 時武器傷害 +15%。",                  L"+15% weapon damage while below 35% health." }
+    { 32, 1, 1, L"背水一战",   L"背水一戰",   L"LAST STAND",        L"生命低于 35% 时武器伤害 +15%。",                  L"生命低於 35% 時武器傷害 +15%。",                  L"+15% weapon damage while below 35% health." },
+    { 39, 0, 0, L"跳弹",       L"跳彈",       L"RICOCHET",          L"命中子弹可弹射至附近额外 1 名僵尸，每次弹射伤害略减。", L"命中子彈可彈射至附近額外 1 名殭屍，每次彈射傷害略減。", L"Hits skip on to one more nearby zombie. Each skip lands softer." },
+    { 40, 0, 0, L"撕裂伤口",   L"撕裂傷口",   L"OPEN WOUNDS",       L"命中造成流血伤口，叠层快、消退快。",              L"命中造成流血傷口，疊層快、消退快。",              L"Hits open wounds that bleed. Builds fast, fades fast." },
+    { 41, 3, 0, L"腐蚀弹药",   L"腐蝕彈藥",   L"CORROSIVE ROUNDS",  L"命中残留强酸持续腐蚀，叠层慢但持久。",            L"命中殘留強酸持續腐蝕，疊層慢但持久。",            L"Hits leave acid that keeps eating. Builds slowly, lasts." },
+    { 42, 3, 0, L"冻伤",       L"凍傷",       L"FROSTBITE",         L"命中叠加霜冻减速僵尸并造成冰蚀伤害。",            L"命中疊加霜凍減速殭屍並造成冰蝕傷害。",            L"Hits stack frost that slows zombies and bites." },
+    { 43, 2, 1, L"高爆弹",     L"高爆彈",     L"HIGH EXPLOSIVE",    L"命中时有 +8% 概率触发爆炸。",                     L"命中時有 +8% 機率觸發爆炸。",                     L"+8% chance a hit explodes." },
+    { 44, 4, 0, L"弹药带",     L"彈藥帶",     L"AMMO BELT",         L"所有武器备弹容量 +50%。",                         L"所有武器備彈容量 +50%。",                         L"+50% reserve ammo on every weapon." },
+    { 45, 0, 1, L"幸运一击",   L"幸運一擊",   L"LUCKY STRIKE",      L"任意命中 +10% 概率造成双倍伤害。",                L"任意命中 +10% 機率造成雙倍傷害。",                L"+10% chance any hit deals double damage." }
 };
 
 enum WeaponFamIdx : int {

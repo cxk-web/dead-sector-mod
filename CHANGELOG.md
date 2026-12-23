@@ -4,6 +4,16 @@
 
 ---
 
+## [v1.9.0] - 2026-12-23 — 适配 Steam 更新 (`CL-18352`) · 40 项战地升级 · 柔光深炭新 UI & 开源反馈入口
+- **全量适配 `DEAD SECTOR Demo` Steam 更新（`CL-18352` / BuildID `27599904`，`158,457,344 B`）**：
+  - 重定位全部全局与原生函数 RVA（`GNamesBlocks 0x8F8C6D0`、`GObjects 0x905AB60`、`GWorld 0x91E8AC8`、`ProcessEvent 0x128BCD0`、`CheatShippingFlag 0x9238478`、`AbilityIgnoreCD 0x9213FC0` 及全部 38 个原生函数）与 7 组内联挂钩序言字节，实机验证 7/7 挂钩全部生效；
+  - 同步迁移 `ZCharacter`、`ZPlayerState`、`ZGameState`、`ZPlayerMetaComponent`、全部 8 个 Boss 与 `ZEnemy`（`size=0x9AC0`、`CurHP=+0x1278`、`LifeState=+0x7FE0`、`MoveSpeed=+0x8548`、11 部位骨架步长 `0xF0`）结构偏移；弹道属性适配新路径 `GetWeaponRuntime (0x5E9A070) + 0x398`。
+- **新增 7 项 CL-18352 战地升级（总计 33 → 40 项）**：
+  - 完整收录并三语汉化 `#39 跳弹 (RICOCHET)`、`#40 撕裂伤口 (OPEN WOUNDS)`、`#41 腐蚀弹药 (CORROSIVE ROUNDS)`、`#42 冻伤 (FROSTBITE)`、`#43 高爆弹 (HIGH EXPLOSIVE)`、`#44 弹药带 (AMMO BELT)`、`#45 幸运一击 (LUCKY STRIKE)`，支持稀疏 ID（`0..45`）叠层读取、单人/全队发放与一键重置；枪械库动态识别扩容至 47 件武器与工具。
+- **柔光深炭 · 低饱和冰蓝灰护眼新 UI & 免费开源入口**：
+  - 全面告别高饱和紫青霓虹，升级为低眩光石墨深炭面板（`#111318` / `#171A21` / `#1E222B`）+ 克制冰蓝灰点缀（`#5B8DEF` / `#8AB8F8`）与 `1px` 细线边框；
+  - 标题栏新增三语「免费开源 · 严禁倒卖」胶囊、矢量 GitHub 仓库图标与「反馈 Bug」直达 GitHub Issues 入口。
+
 ## [v1.8.2] - 2026-12-23 — 全量代码体检与稳定性 / 并发 / 交互修复 (`CL-16282`)
 - **线程安全与安全卸载加固**：
   - 为 `g_toastMsg` / `g_toastUntil` 增加 `g_toastMtx` 互斥保护，彻底消除跨线程 Toast 读写引发的 UAF 崩溃风险；

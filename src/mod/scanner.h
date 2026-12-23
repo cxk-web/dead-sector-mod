@@ -227,7 +227,7 @@ struct WorldSnap {
     int       currentSlot = 0;
     int       maxCarry = 2;
     bool      fieldPower = false;
-    int       upgradeStacks[33]{};
+    int       upgradeStacks[ds_i18n::kMaxUpgradeId]{};
     std::vector<CarriedWeaponEntry> loadout;
     std::vector<PlayerEntry> players;
 };
@@ -878,8 +878,8 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
         ws.grenades    = ue5::SafeRead<int32_t>(ws.localArsenal + ds::kArsenalGrenades);
         ws.maxGrenades = ue5::SafeRead<int32_t>(ws.localArsenal + ds::kArsenalMaxGrenades);
     }
-    if (ws.localMeta && ue5::CanRead(ws.localMeta + ds::kMetaUpgradeStacks, 33 * 4)) {
-        for (int i = 0; i < 33; ++i) {
+    if (ws.localMeta && ue5::CanRead(ws.localMeta + ds::kMetaUpgradeStacks, ds_i18n::kMaxUpgradeId * 4)) {
+        for (int i = 0; i < ds_i18n::kMaxUpgradeId; ++i) {
             ws.upgradeStacks[i] = ue5::SafeRead<int32_t>(ws.localMeta + ds::kMetaUpgradeStacks + i * 4);
         }
     }
