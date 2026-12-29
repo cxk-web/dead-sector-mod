@@ -4,6 +4,18 @@
 
 ---
 
+## [v1.9.1] - 2026-12-29 — 适配 Steam 圣诞热更 (BuildID `27651381` / `CL-18352`) · 8 组内联挂钩全量重定位
+- **全量适配 `DEAD SECTOR Demo` 2026-12-25 Steam 更新（BuildID `27651381` / `CL-18352`，`159,331,328 B`）**：
+  - 重定位全部 6 个全局 RVA（`GNamesBlocks 0x90579D0`、`GObjects 0x9125E60`、`GWorld 0x92B3DE8`、`ProcessEvent 0x128DB60`、`CheatShippingFlag 0x9304D20`、`AbilityIgnoreCD 0x92E0470`）与全部 38 个原生函数 RVA；
+  - 核对并更新全部 8 组内联挂钩入口字节（`ZCharacterMovementComponent::GetMaxSpeed 0x5635680` 更新为 `stealLen=8` 新栈帧序言、`ZEnemyBodyVoxel::ApplyHit 0x41DD160` 更新 `push r12` 序言，其余 6 组 RVA 重定位且零 RIP 相对寻址）；
+  - 同步迁移新增字段引起的类布局偏移：
+    - `ZCharacter`（新增 `bIsProne@0x680` 与 `OnRope@0xB28`）：`Camera +0x6A8`、`WeaponComp +0x6C8`、`First/ThirdPersonGun +0x6D8/+0x6E0`、`SoldierBody +0x6F8`、`ShoulderCam +0x1038`；`RevivePlayerMT` 统一收敛至权威 `ZPlayerState::SetHealth01 (0x56AA5E0)`，消除对 `+0x7BC` 侧倾角的误写；
+    - `ZCharacterMovementComponent`：`SpeedScale +0x1184`、`StaminaScale +0x1190`；
+    - `ZGameState`（新增 `BrokenEdges@0x460`）：`EnemiesLeft +0x470`、`RoundEnemies +0x474`、`bFieldPower +0x649`；
+    - `ZWeaponComponent`（新增 `Spade*` 工兵铲字段）：`FireOneShot` 瞄准插值组 `+0x2B0..+0x321`、`RecoilCnt +0x498`、`RuntimeGeneration +0x688`；
+    - `ZEnemy`（`size=0xA260`）：`CurHP/MaxHP +0x1280/+0x1284`、镜像血量 `+0x1C38/+0x1C3C`、11 部位变换/坐标 `+0x26B0/+0x26D0`、实时受击盒缓存 `+0x9410`、`LifeState +0x86F0`、`MoveSpeed +0x8C70`。
+- **同步合入近期热修加固**：补齐 `ZCheatComponent::CheckBlocked (0x5642060)` 作用域守卫挂钩、扩容 `ZWeaponRuntime` 散布偏移（`+0x3A8/+0x3AC`）与新增场景物资（`ZZombieVend` / `ZAmmoStation` / `ZFieldAmmoCrate` / `ZAmmoCache` / `ZTonicStation` / `ZSupplyDrop`）识别。
+
 ## [v1.9.0] - 2026-12-23 — 适配 Steam 更新 (`CL-18352`) · 40 项战地升级 · 柔光深炭新 UI & 开源反馈入口
 - **全量适配 `DEAD SECTOR Demo` Steam 更新（`CL-18352` / BuildID `27599904`，`158,457,344 B`）**：
   - 重定位全部全局与原生函数 RVA（`GNamesBlocks 0x8F8C6D0`、`GObjects 0x905AB60`、`GWorld 0x91E8AC8`、`ProcessEvent 0x128BCD0`、`CheatShippingFlag 0x9238478`、`AbilityIgnoreCD 0x9213FC0` 及全部 38 个原生函数）与 7 组内联挂钩序言字节，实机验证 7/7 挂钩全部生效；

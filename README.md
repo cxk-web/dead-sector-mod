@@ -4,9 +4,9 @@
 
 #### 专为 DEAD SECTOR Demo（UE5）打造的轻量级原生 C++17 单文件修改器与暗色玻璃叠加层
 
-[![Version](https://img.shields.io/badge/Version-v1.8.2-3B82F6?style=for-the-badge)](https://github.com/cxk-web/dead-sector-mod/releases)
+[![Version](https://img.shields.io/badge/Version-v1.9.1-3B82F6?style=for-the-badge)](https://github.com/cxk-web/dead-sector-mod/releases)
 [![Engine](https://img.shields.io/badge/Engine-Unreal_Engine_5-8B5CF6?style=for-the-badge)](#)
-[![Build](https://img.shields.io/badge/Target-CL--16282-10B981?style=for-the-badge)](./CHANGELOG.md)
+[![Build](https://img.shields.io/badge/Target-CL--18352_(27651381)-10B981?style=for-the-badge)](./CHANGELOG.md)
 
 ![C++17](https://img.shields.io/badge/C%2B%2B17-Native-00599C?style=flat-square&logo=cplusplus&logoColor=white)
 ![Language](https://img.shields.io/badge/UI-简%20|%20繁%20|%20EN-D97706?style=flat-square)
@@ -25,7 +25,7 @@
 |---|---|---|
 | 👁️ [**四套独立 ESP & 战术 HUD**](#-四套独立-esp--战术-hud) | 敌人、枪械、道具、队友四套开关完全独立，互不干扰 | 11 部位骨架 · 真视线变色 · 屏外预警箭 · 19 色 HSV 取色器 |
 | 🎯 [**物理弹道自瞄 & 静默子追**](#-物理弹道自瞄--静默子追) | 基于游戏原生弹道物理参数做 4 次迭代拦截解算 | 真实弹速/下坠/衰减 · Boss/残血/可见优先 · 锁敌信息条与提前点 |
-| 🔫 [**武器 · 深度改装 · 33 升级 · 45 枪**](#-武器--深度改装--33-升级--45-枪) | 数值调校、元素附魔/全自动/穿甲/枪匠满级与战地升级直选 | 8 槽扩容直切 · 远程枪匠界面 · `+5/+10` 叠加与一键重置 |
+| 🔫 [**武器 · 深度改装 · 40 升级 · 47 枪**](#-武器--深度改装--40-升级--47-枪) | 数值调校、元素附魔/全自动/穿甲/枪匠满级与战地升级直选 | 8 槽扩容直切 · 远程枪匠界面 · `+5/+10` 叠加与一键重置 |
 | 🛡️ [**生存 · 传送 · 全队增益 · 房主守护**](#-生存--传送--全队增益--房主守护) | 17 路径无敌、传送书签、吸怪、全队无敌/发枪与房主防炸房 | 全队无敌/急救/配枪/升级 · 防飞天/防刷怪 · 冻结与原生踢人 |
 
 ---
@@ -39,7 +39,7 @@
 | 快捷键 | 作用 | 说明 |
 |---|---|---|
 | `INSERT` | 显示 / 隐藏菜单 | 纯鼠标点选，支持顶部栏自由拖拽与 `[ 简 \| 繁 \| EN ]` 三语实时切换 |
-| `END` | 安全卸载模组 | 自动还原全部武器 / 敌人 / 移动修改并拆除 7 组内联挂钩，不崩游戏 |
+| `END` | 安全卸载模组 | 自动还原全部武器 / 敌人 / 移动修改并拆除 8 组内联挂钩，不崩游戏 |
 
 > 本地配置保存在 `%LOCALAPPDATA%\DeadSectorMod\config.ini`，菜单内支持一键保存 / 读取 / 重置 / 删除。
 
@@ -87,14 +87,14 @@
 <table>
 <tr><td>
 
-### 🔫 武器 · 深度改装 · 33 升级 · 45 枪
+### 🔫 武器 · 深度改装 · 40 升级 · 47 枪
 
 > *"改数值、附魔元素、改全自动、扩 8 槽、拉满枪匠 Mark V，全部走游戏原生管线且可无损还原。"*
 
 - **武器调校**：无限弹夹、无限备弹、无限手雷（`ZArsenalKit::AddGrenades`）、无后坐力、无扩散、伤害 / 射速 / 换弹倍率、元素触发概率覆写、自定义一键补弹快捷键。
 - **深度改装 & 枪匠**：自由指定 **火焰 / 冰霜 / 电击 / 酸蚀** 强制附魔与威力倍率、**全自动火控改造**、无距离伤害衰减、**即时高速/零下坠弹道**、超级穿透（活体穿敌 + 穿掩体）与单发弹丸倍增（最高 **20x / 62 发**）、**最多 8 槽携枪扩容与点击直切**、免费购枪、**当前/全部武器满级 `Mark V`** 以及**远程呼出枪匠界面**。
-- **33 项战地升级**：分类筛选 + 两步防误触预览，支持 **`+1 / +5 / +10` 层快捷叠加**与**一键清空重置**（调用 `RebuildModStats` 保留职业被动）；借助非暂停 `APlayerController::TickActor` 挂钩，按 `ESC` 暂停时同样 0 延迟生效并刷新 UI。
-- **45 把全枪械库**：遍历 `ZWeaponDef` 按 9 大类筛选预览，选中确认即可直接发放装备。
+- **40 项战地升级**：分类筛选 + 两步防误触预览，支持 **`+1 / +5 / +10` 层快捷叠加**与**一键清空重置**（调用 `RebuildModStats` 保留职业被动）；借助非暂停 `APlayerController::TickActor` 挂钩，按 `ESC` 暂停时同样 0 延迟生效并刷新 UI。
+- **47 件全枪械与工具库**：遍历 `ZWeaponDef` 按 9 大类筛选预览，选中确认即可直接发放装备。
 
 → 映射与翻译见 [`src/mod/i18n_deadsector.h`](./src/mod/i18n_deadsector.h)
 

@@ -304,6 +304,7 @@ struct Vec2 { double x = 0, y = 0; };
 
 struct CamView {
     Vec3 loc;
+    Rotator rot;
     Vec3 forward; // X axis
     Vec3 right;   // Y axis
     Vec3 up;      // Z axis
@@ -346,6 +347,7 @@ struct SeqCam {
 inline CamView BuildCamView(const Vec3& loc, const Rotator& rot, float fovDeg, int sw, int sh) {
     CamView c{};
     c.loc = loc;
+    c.rot = rot;
     c.screenW = sw;
     c.screenH = sh;
     constexpr double kDeg2Rad = 3.14159265358979323846 / 180.0;

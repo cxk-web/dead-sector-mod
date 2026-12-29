@@ -20,12 +20,18 @@ struct ClassCache {
     uintptr_t clsZGunDrop = 0;
     uintptr_t clsZSupplyCrate = 0;
     uintptr_t clsZBlackMarket = 0;
+    uintptr_t clsZZombieVend = 0;
     uintptr_t clsZGunsmithBench = 0;
     uintptr_t clsZLootCache = 0;
+    uintptr_t clsZAmmoStation = 0;
+    uintptr_t clsZFieldAmmoCrate = 0;
+    uintptr_t clsZAmmoCache = 0;
+    uintptr_t clsZTonicStation = 0;
     uintptr_t clsZGenerator = 0;
     uintptr_t clsZAirCrate = 0;
     uintptr_t clsZSupplyDrop = 0;
     uintptr_t clsZWeaponDef = 0;
+    uintptr_t clsMothAmmoDef = 0;
     uintptr_t clsZUpgradesAsset = 0;
     uintptr_t clsZPlayerMeta = 0;
     uintptr_t clsZCheat = 0;
@@ -57,12 +63,18 @@ inline void ResolveClassesOnce() {
     GCls.clsZGunDrop          = ue5::FindObjectByName("ZGunDrop", "Class");
     GCls.clsZSupplyCrate      = ue5::FindObjectByName("ZSupplyCrate", "Class");
     GCls.clsZBlackMarket      = ue5::FindObjectByName("ZBlackMarket", "Class");
+    GCls.clsZZombieVend       = ue5::FindObjectByName("ZZombieVend", "Class");
     GCls.clsZGunsmithBench    = ue5::FindObjectByName("ZGunsmithBench", "Class");
     GCls.clsZLootCache        = ue5::FindObjectByName("ZLootCache", "Class");
+    GCls.clsZAmmoStation      = ue5::FindObjectByName("ZAmmoStation", "Class");
+    GCls.clsZFieldAmmoCrate   = ue5::FindObjectByName("ZFieldAmmoCrate", "Class");
+    GCls.clsZAmmoCache        = ue5::FindObjectByName("ZAmmoCache", "Class");
+    GCls.clsZTonicStation     = ue5::FindObjectByName("ZTonicStation", "Class");
     GCls.clsZGenerator        = ue5::FindObjectByName("ZGenerator", "Class");
     GCls.clsZAirCrate         = ue5::FindObjectByName("ZAirCrate", "Class");
     GCls.clsZSupplyDrop       = ue5::FindObjectByName("ZSupplyDrop", "Class");
     GCls.clsZWeaponDef        = ue5::FindObjectByName("ZWeaponDef", "Class");
+    GCls.clsMothAmmoDef       = ue5::FindObjectByName("MothAmmoDef", "Class");
     GCls.clsZUpgradesAsset    = ue5::FindObjectByName("ZUpgradesAsset", "Class");
     GCls.clsZPlayerMeta       = ue5::FindObjectByName("ZPlayerMetaComponent", "Class");
     GCls.clsZCheat            = ue5::FindObjectByName("ZCheatComponent", "Class");
@@ -155,10 +167,13 @@ struct WeaponSpotSnap {
 };
 
 enum PropSpotKind : uint8_t {
-    PSK_GUNSMITH = 0,
-    PSK_CACHE    = 1,
-    PSK_GEN      = 2,
-    PSK_AIRCRATE = 3
+    PSK_GUNSMITH   = 0,
+    PSK_CACHE      = 1,
+    PSK_GEN        = 2,
+    PSK_AIRCRATE   = 3,
+    PSK_AMMO       = 4, // subKind: 0=ZAmmoStation, 1=ZFieldAmmoCrate, 2=ZAmmoCache(Ammo), 3=ZAmmoCache(Grenades)
+    PSK_TONIC      = 5, // ZTonicStation
+    PSK_SUPPLYDROP = 6  // ZSupplyDrop (subKind = KindNet 0..6)
 };
 
 struct PropSpotSnap {
@@ -168,6 +183,7 @@ struct PropSpotSnap {
     float distM = 0.f;
     bool bWallCache = false;
     bool bLooted = false;
+    uint8_t subKind = 0;
 };
 
 struct WeaponDefEntry {
@@ -736,9 +752,12 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
         } else if (cls == GCls.clsZEnemy || IsBossActorClass(cls) || ue5::IsA(a, GCls.clsZEnemy)) {
             enemyActors.push_back(a);
         } else if (scanStaticSpots) {
-            if (cls == GCls.clsZWallBuy || cls == GCls.clsZGunDrop || cls == GCls.clsZSupplyCrate || cls == GCls.clsZBlackMarket) {
+            if (cls == GCls.clsZWallBuy || cls == GCls.clsZGunDrop || cls == GCls.clsZSupplyCrate ||
+                cls == GCls.clsZBlackMarket || cls == GCls.clsZZombieVend) {
                 wepActors.push_back(a);
-            } else if (cls == GCls.clsZGunsmithBench || cls == GCls.clsZLootCache || cls == GCls.clsZGenerator || cls == GCls.clsZAirCrate) {
+            } else if (cls == GCls.clsZGunsmithBench || cls == GCls.clsZLootCache || cls == GCls.clsZGenerator ||
+                       cls == GCls.clsZAirCrate || cls == GCls.clsZAmmoStation || cls == GCls.clsZFieldAmmoCrate ||
+                       cls == GCls.clsZAmmoCache || cls == GCls.clsZTonicStation || cls == GCls.clsZSupplyDrop) {
                 propActors.push_back(a);
             }
         }
@@ -961,12 +980,20 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
                 s.kind = WSK_MARKET;
                 s.famIdx = ds_i18n::WF_SPECIAL;
                 s.name = T(L"黑市军火", L"黑市軍火", L"Black Market");
+            } else if (cls == GCls.clsZZombieVend) {
+                if ((ue5::SafeRead<uint8_t>(a + ds::kActorFlags60) & 0x80) != 0) continue;
+                bool isMkt = ue5::SafeRead<uint8_t>(a + ds::kZombieVendIsMarket) != 0;
+                s.kind = WSK_MARKET;
+                s.famIdx = ds_i18n::WF_SPECIAL;
+                s.name = isMkt ? T(L"黑市军火", L"黑市軍火", L"Black Market")
+                               : T(L"丧尸贩卖机", L"喪屍販賣機", L"Zombie Vend");
             }
             wepSpots.push_back(std::move(s));
         }
 
-        // Prop ESP spots (Gunsmith Bench + Loot Caches / Hidden Stashes + Generator / AirCrate)
+        // Prop ESP spots (Gunsmith Bench + Loot Caches + Ammo/Tonic Stations + Supply/Air Drops + Generator)
         for (uintptr_t a : propActors) {
+            if ((ue5::SafeRead<uint8_t>(a + ds::kActorFlags60) & 0x80) != 0) continue;
             ue5::Vec3 pos{};
             if (!ue5::GetActorLocation(a, pos)) continue;
             uintptr_t cls = ue5::GetObjClass(a);
@@ -986,6 +1013,21 @@ inline void ScanWorldActors(int screenW, int screenH, bool scanStaticSpots) {
             } else if (cls == GCls.clsZAirCrate) {
                 if (ue5::SafeRead<uint8_t>(a + ds::kAirCratePresent) == 0) continue;
                 s.kind = PSK_AIRCRATE;
+            } else if (cls == GCls.clsZAmmoStation) {
+                s.kind = PSK_AMMO;
+                s.subKind = 0;
+            } else if (cls == GCls.clsZFieldAmmoCrate) {
+                s.kind = PSK_AMMO;
+                s.subKind = 1;
+            } else if (cls == GCls.clsZAmmoCache) {
+                s.kind = PSK_AMMO;
+                s.subKind = ue5::SafeRead<uint8_t>(a + ds::kAmmoCacheGrenades) != 0 ? 3 : 2;
+            } else if (cls == GCls.clsZTonicStation) {
+                s.kind = PSK_TONIC;
+            } else if (cls == GCls.clsZSupplyDrop) {
+                if (ue5::SafeRead<uint8_t>(a + ds::kSupplyDropTake) != 0) continue;
+                s.kind = PSK_SUPPLYDROP;
+                s.subKind = ue5::SafeRead<uint8_t>(a + ds::kSupplyDropKindNet);
             }
             propSpots.push_back(std::move(s));
         }

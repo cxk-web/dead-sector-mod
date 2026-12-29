@@ -55,15 +55,18 @@ struct Config {
     bool  espWepFam[ds_i18n::WF_COUNT] = { true, true, true, true, true, true, true, true, true };
 
     // ---- 3. Prop ESP (Independent) ----
-    bool  espProp         = false;
-    float espPropDist     = 150.f;
-    bool  espPropGunsmith = true;  // ZGunsmithBench
-    bool  espPropCache    = true;  // ZLootCache
-    bool  espPropHideLoot = true;  // Hide bLooted == 1
-    bool  espPropWallOnly = false; // Show only bWallCache == 1
-    bool  espPropGen      = true;  // ZGenerator
-    bool  espPropAirCrate = true;  // ZAirCrate
-    bool  espPropShowDist = true;
+    bool  espProp           = false;
+    float espPropDist       = 150.f;
+    bool  espPropGunsmith   = true;  // ZGunsmithBench
+    bool  espPropCache      = true;  // ZLootCache
+    bool  espPropHideLoot   = true;  // Hide bLooted == 1
+    bool  espPropWallOnly   = false; // Show only bWallCache == 1
+    bool  espPropAmmo       = true;  // ZAmmoStation / ZFieldAmmoCrate / ZAmmoCache (CL-18352)
+    bool  espPropTonic      = true;  // ZTonicStation (CL-18352)
+    bool  espPropSupplyDrop = true;  // ZSupplyDrop pickups (CL-18352)
+    bool  espPropGen        = true;  // ZGenerator
+    bool  espPropAirCrate   = true;  // ZAirCrate
+    bool  espPropShowDist   = true;
 
     // ---- 4. Aim Assist & Trajectory Assist ----
     bool  aimEnabled      = false;
@@ -173,6 +176,9 @@ struct Config {
     int colWepMarket    = 0xFF8C66;
     int colPropGunsmith = 0xFF9F43;
     int colPropCache    = 0x55EFC4;
+    int colPropAmmo     = 0x56CCF2;
+    int colPropTonic    = 0xFF7EB3;
+    int colPropDrop     = 0xFFE66D;
     int colPropExtra    = 0xA29BFE;
     int colSkeleton     = 0xFFE680;
     int colOffscreen    = 0xFF6B81;
@@ -250,6 +256,9 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
         { "espPropCache", CF_BOOL, &C.espPropCache, 0, 1 },
         { "espPropHideLoot", CF_BOOL, &C.espPropHideLoot, 0, 1 },
         { "espPropWallOnly", CF_BOOL, &C.espPropWallOnly, 0, 1 },
+        { "espPropAmmo", CF_BOOL, &C.espPropAmmo, 0, 1 },
+        { "espPropTonic", CF_BOOL, &C.espPropTonic, 0, 1 },
+        { "espPropSupplyDrop", CF_BOOL, &C.espPropSupplyDrop, 0, 1 },
         { "espPropGen", CF_BOOL, &C.espPropGen, 0, 1 },
         { "espPropAirCrate", CF_BOOL, &C.espPropAirCrate, 0, 1 },
         { "espPropShowDist", CF_BOOL, &C.espPropShowDist, 0, 1 },
@@ -354,6 +363,9 @@ inline const std::vector<CfgEntry>& GetCfgTable() {
         { "colWepMarket", CF_HEX, &C.colWepMarket, 0, 0xFFFFFF },
         { "colPropGunsmith", CF_HEX, &C.colPropGunsmith, 0, 0xFFFFFF },
         { "colPropCache", CF_HEX, &C.colPropCache, 0, 0xFFFFFF },
+        { "colPropAmmo", CF_HEX, &C.colPropAmmo, 0, 0xFFFFFF },
+        { "colPropTonic", CF_HEX, &C.colPropTonic, 0, 0xFFFFFF },
+        { "colPropDrop", CF_HEX, &C.colPropDrop, 0, 0xFFFFFF },
         { "colPropExtra", CF_HEX, &C.colPropExtra, 0, 0xFFFFFF },
         { "colSkeleton", CF_HEX, &C.colSkeleton, 0, 0xFFFFFF },
         { "colOffscreen", CF_HEX, &C.colOffscreen, 0, 0xFFFFFF },
@@ -444,7 +456,7 @@ inline ConfigRead ReadConfigFile(const wchar_t* path, bool validateOnly, bool re
 }
 
 inline ConfigRead LoadConfig() {
-    return ReadConfigFile(ConfigPath().c_str(), false);
+    return ReadConfigFile(ConfigPath().c_str(), false, false);
 }
 
 inline bool SaveConfig(bool* backupFailed = nullptr) {

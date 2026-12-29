@@ -63,6 +63,9 @@ inline const std::vector<ColorItemDef>& GetColorItems() {
         { L"[枪械] 黑市军火",   L"[槍械] 黑市軍火",   L"[Weapon] Market",     &C.colWepMarket,    0xFF8C66 },
         { L"[道具] 枪匠工作台", L"[道具] 槍匠工作台", L"[Prop] Gunsmith",     &C.colPropGunsmith, 0xFF9F43 },
         { L"[道具] 暗格战利品", L"[道具] 暗格戰利品", L"[Prop] Hidden Stash", &C.colPropCache,    0x55EFC4 },
+        { L"[道具] 弹药补给站", L"[道具] 彈藥補給站", L"[Prop] Ammo Station", &C.colPropAmmo,     0x56CCF2 },
+        { L"[道具] 药剂饮料站", L"[道具] 藥劑飲料站", L"[Prop] Tonic Station",&C.colPropTonic,    0xFF7EB3 },
+        { L"[道具] 战地补给",   L"[道具] 戰地補給",   L"[Prop] Supply Drop",  &C.colPropDrop,     0xFFE66D },
         { L"[道具] 发电机/空投",L"[道具] 發電機/空投",L"[Prop] Gen/AirCrate", &C.colPropExtra,    0xA29BFE },
         { L"[战术] 11部位骨架", L"[戰術] 11部位骨架", L"[HUD] Skeleton",      &C.colSkeleton,     0xFFE680 },
         { L"[战术] 屏外预警箭", L"[戰術] 屏外預警箭", L"[HUD] Offscreen",     &C.colOffscreen,    0xFF6B81 },
@@ -142,7 +145,7 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         Toggle(g, x, y, w, T(L"墙上购枪点 (ZWallBuy)", L"牆上購槍點 (ZWallBuy)", L"Wall Buys (ZWallBuy)"), &C.espWepWallBuy); y += 44.f;
         Toggle(g, x, y, w, T(L"地面掉落枪械 (ZGunDrop)", L"地面掉落槍械 (ZGunDrop)", L"Ground Drops (ZGunDrop)"), &C.espWepDrop); y += 44.f;
         Toggle(g, x, y, w, T(L"武器补给箱 (ZSupplyCrate)", L"武器補給箱 (ZSupplyCrate)", L"Supply Crates"), &C.espWepCrate); y += 44.f;
-        Toggle(g, x, y, w, T(L"黑市军火 (ZBlackMarket)", L"黑市軍火 (ZBlackMarket)", L"Black Market"), &C.espWepMarket); y += 48.f;
+        Toggle(g, x, y, w, T(L"黑市军火 / 贩卖机 (ZZombieVend)", L"黑市軍火 / 販賣機 (ZZombieVend)", L"Black Market / Vend"), &C.espWepMarket); y += 48.f;
 
         SectionTitle(g, x, y, w, T(L"标签显示内容", L"標籤顯示內容", L"Label Content")); y += 34.f;
         Toggle(g, x, y, w, T(L"显示枪械名称", L"顯示槍械名稱", L"Show Weapon Name"), &C.espWepShowName); y += 44.f;
@@ -195,23 +198,26 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
         Toggle(g, x, y, w, T(L"开启道具 ESP", L"開啟道具 ESP", L"Enable Prop ESP"), &C.espProp); y += 44.f;
         SliderReset(g, x, y, w, T(L"道具绘制距离", L"道具繪製距離", L"Max Distance"), &C.espPropDist, 10.f, 300.f, L"%.0f m", 150.f); y += 56.f;
 
-        SectionTitle(g, x, y, w, T(L"核心绘制目标", L"核心繪製目標", L"Primary Prop Targets")); y += 34.f;
-        Toggle(g, x, y, w, T(L"枪匠工作台 (ZGunsmithBench)", L"槍匠工作台 (ZGunsmithBench)", L"Gunsmith Bench"), &C.espPropGunsmith); y += 44.f;
-        Toggle(g, x, y, w, T(L"暗格位置 (ZLootCache)", L"暗格位置 (ZLootCache)", L"Hidden Stashes (ZLootCache)"), &C.espPropCache); y += 44.f;
-        Toggle(g, x, y, w, T(L"隐藏已搜刮暗格", L"隱藏已搜刮暗格", L"Hide Looted Stashes"), &C.espPropHideLoot); y += 44.f;
-        Toggle(g, x, y, w, T(L"仅显示墙面暗格 (bWallCache)", L"僅顯示牆面暗格 (bWallCache)", L"Wall Hidden Stashes Only"), &C.espPropWallOnly); y += 48.f;
+        SectionTitle(g, x, y, w, T(L"核心绘制目标", L"核心繪製目標", L"Primary Prop Targets")); y += 32.f;
+        Toggle(g, x, y, w, T(L"枪匠工作台 (ZGunsmithBench)", L"槍匠工作台 (ZGunsmithBench)", L"Gunsmith Bench"), &C.espPropGunsmith); y += 40.f;
+        Toggle(g, x, y, w, T(L"暗格位置 (ZLootCache)", L"暗格位置 (ZLootCache)", L"Hidden Stashes (ZLootCache)"), &C.espPropCache); y += 40.f;
+        Toggle(g, x, y, w, T(L"隐藏已搜刮暗格", L"隱藏已搜刮暗格", L"Hide Looted Stashes"), &C.espPropHideLoot); y += 40.f;
+        Toggle(g, x, y, w, T(L"仅显示墙面暗格 (bWallCache)", L"僅顯示牆面暗格 (bWallCache)", L"Wall Hidden Stashes Only"), &C.espPropWallOnly); y += 44.f;
 
-        SectionTitle(g, x, y, w, T(L"附加场景道具", L"附加場景道具", L"Extra Scene Props")); y += 34.f;
-        Toggle(g, x, y, w, T(L"发电机 (ZGenerator)", L"發電機 (ZGenerator)", L"Generator"), &C.espPropGen); y += 44.f;
-        Toggle(g, x, y, w, T(L"空投补给箱 (ZAirCrate)", L"空投補給箱 (ZAirCrate)", L"Air Crate"), &C.espPropAirCrate); y += 44.f;
+        SectionTitle(g, x, y, w, T(L"补给站点与场景道具", L"補給站點與場景道具", L"Stations & Scene Props")); y += 32.f;
+        Toggle(g, x, y, w, T(L"弹药补给站 / 弹药箱 (ZAmmoStation)", L"彈藥補給站 / 彈藥箱 (ZAmmoStation)", L"Ammo Stations & Caches"), &C.espPropAmmo); y += 40.f;
+        Toggle(g, x, y, w, T(L"药剂饮料站 (ZTonicStation)", L"藥劑飲料站 (ZTonicStation)", L"Tonic Stations"), &C.espPropTonic); y += 40.f;
+        Toggle(g, x, y, w, T(L"战地补给掉落 (ZSupplyDrop)", L"戰地補給掉落 (ZSupplyDrop)", L"Supply Drops (Buffs/Ammo)"), &C.espPropSupplyDrop); y += 40.f;
+        Toggle(g, x, y, w, T(L"发电机 (ZGenerator)", L"發電機 (ZGenerator)", L"Generator"), &C.espPropGen); y += 40.f;
+        Toggle(g, x, y, w, T(L"空投补给箱 (ZAirCrate)", L"空投補給箱 (ZAirCrate)", L"Air Crate"), &C.espPropAirCrate); y += 40.f;
         Toggle(g, x, y, w, T(L"显示距离", L"顯示距離", L"Show Distance"), &C.espPropShowDist);
 
         // Right card: Live Prop counts
-        DrawCardBox(g, rx, cy, rw, 280.f);
+        DrawCardBox(g, rx, cy, rw, 360.f);
         float ry = cy + 14.f, rix = rx + 14.f, riw = rw - 28.f;
         SectionTitle(g, rix, ry, riw, T(L"当前场景道具统计", L"目前場景道具統計", L"Live Scene Prop Stats"));
-        ry += 38.f;
-        int cSmith = 0, cCacheTotal = 0, cCacheWall = 0, cCacheAvail = 0, cGen = 0;
+        ry += 36.f;
+        int cSmith = 0, cCacheTotal = 0, cCacheWall = 0, cCacheAvail = 0, cAmmo = 0, cTonic = 0, cDrop = 0, cGen = 0, cAir = 0;
         {
             std::lock_guard<std::mutex> lk(g_snapMtx);
             for (const auto& p : g_propSpotSnap) {
@@ -220,20 +226,28 @@ inline void DrawPageContent(Graphics& g, int page, float cx, float cy, float cw,
                     ++cCacheTotal;
                     if (p.bWallCache) ++cCacheWall;
                     if (!p.bLooted) ++cCacheAvail;
-                } else if (p.kind == PSK_GEN) ++cGen;
+                } else if (p.kind == PSK_AMMO) ++cAmmo;
+                else if (p.kind == PSK_TONIC) ++cTonic;
+                else if (p.kind == PSK_SUPPLYDROP) ++cDrop;
+                else if (p.kind == PSK_GEN) ++cGen;
+                else if (p.kind == PSK_AIRCRATE) ++cAir;
             }
         }
-        wchar_t b1[128], b2[128], b3[128];
+        wchar_t b1[128], b2[128], b3[128], b4[128], b5[128];
         swprintf(b1, 128, T(L"枪匠工作台：%d 处", L"槍匠工作台：%d 處", L"Gunsmith Benches: %d"), cSmith);
-        swprintf(b2, 128, T(L"暗格总数：%d（未搜刮 %d | 墙面暗格 %d）", L"暗格總數：%d（未搜刮 %d | 牆面暗格 %d）", L"Stashes: %d (Unlooted %d | Wall %d)"), cCacheTotal, cCacheAvail, cCacheWall);
-        swprintf(b3, 128, T(L"发电机：%d 处", L"發電機：%d 處", L"Generators: %d"), cGen);
-        Text(g, b1, RectF(rix, ry, riw, 28.f), RgbColor(C.colPropGunsmith), g_fontSB); ry += 34.f;
-        Text(g, b2, RectF(rix, ry, riw, 28.f), RgbColor(C.colPropCache),    g_fontSB); ry += 34.f;
-        Text(g, b3, RectF(rix, ry, riw, 28.f), RgbColor(C.colPropExtra),    g_fontSB); ry += 42.f;
+        swprintf(b2, 128, T(L"暗格总数：%d（未搜刮 %d | 墙面 %d）", L"暗格總數：%d（未搜刮 %d | 牆面 %d）", L"Stashes: %d (Unlooted %d | Wall %d)"), cCacheTotal, cCacheAvail, cCacheWall);
+        swprintf(b3, 128, T(L"弹药站/箱：%d   |   药剂站：%d", L"彈藥站/箱：%d   |   藥劑站：%d", L"Ammo Stations: %d   |   Tonics: %d"), cAmmo, cTonic);
+        swprintf(b4, 128, T(L"战地补给掉落：%d 处", L"戰地補給掉落：%d 處", L"Supply Drops: %d"), cDrop);
+        swprintf(b5, 128, T(L"发电机：%d   |   空投箱：%d", L"發電機：%d   |   空投箱：%d", L"Generators: %d   |   Air Crates: %d"), cGen, cAir);
+        Text(g, b1, RectF(rix, ry, riw, 26.f), RgbColor(C.colPropGunsmith), g_fontSB); ry += 30.f;
+        Text(g, b2, RectF(rix, ry, riw, 26.f), RgbColor(C.colPropCache),    g_fontSB); ry += 30.f;
+        Text(g, b3, RectF(rix, ry, riw, 26.f), RgbColor(C.colPropAmmo),     g_fontSB); ry += 30.f;
+        Text(g, b4, RectF(rix, ry, riw, 26.f), RgbColor(C.colPropDrop),     g_fontSB); ry += 30.f;
+        Text(g, b5, RectF(rix, ry, riw, 26.f), RgbColor(C.colPropExtra),    g_fontSB); ry += 38.f;
         TextWrap(g, T(
-            L"提示：道具 ESP 与敌人 ESP、枪械 ESP 完全独立。\n可在「配置颜色 → ESP 颜色」中单独调整枪匠与暗格的显示颜色。",
-            L"提示：道具 ESP 與敵人 ESP、槍械 ESP 完全獨立。\n可在「設定顏色 → ESP 顏色」中單獨調整槍匠與暗格的顯示顏色。",
-            L"Tip: Prop ESP is fully independent of Enemy & Weapon ESP.\nCustomize Gunsmith and Stash colors in Config -> ESP Colors."),
+            L"提示：道具 ESP 已适配 CL-18352 全部新交互站点（弹药站、药剂站、战地补给掉落）与黑市贩卖机。\n可在「配置颜色 → ESP 颜色」中单独调整各项颜色。",
+            L"提示：道具 ESP 已適配 CL-18352 全部新互動站點（彈藥站、藥劑站、戰地補給掉落）與黑市販賣機。\n可在「設定顏色 → ESP 顏色」中單獨調整各項顏色。",
+            L"Tip: Prop ESP supports all CL-18352 stations (Ammo/Tonic/Supply Drops) and Zombie Vend.\nCustomize every color in Config -> ESP Colors."),
             RectF(rix, ry, riw, 90.f), DimC(), g_fontS);
     }
 

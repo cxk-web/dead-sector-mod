@@ -854,10 +854,16 @@ inline void DrawPropESP(Graphics& g, int w, int h, const ue5::CamView& cam) {
     SolidBrush brShadow(Color(220, 0, 0, 0));
     SolidBrush brSmith(RgbColor(C.colPropGunsmith, 255));
     SolidBrush brCache(RgbColor(C.colPropCache, 255));
+    SolidBrush brAmmo(RgbColor(C.colPropAmmo, 255));
+    SolidBrush brTonic(RgbColor(C.colPropTonic, 255));
+    SolidBrush brDrop(RgbColor(C.colPropDrop, 255));
     SolidBrush brLooted(Color(180, 150, 155, 168));
     SolidBrush brExtra(RgbColor(C.colPropExtra, 255));
     Pen penSmith(RgbColor(C.colPropGunsmith, 235), 1.5f);
     Pen penCache(RgbColor(C.colPropCache, 235), 1.4f);
+    Pen penAmmo(RgbColor(C.colPropAmmo, 235), 1.4f);
+    Pen penTonic(RgbColor(C.colPropTonic, 235), 1.4f);
+    Pen penDrop(RgbColor(C.colPropDrop, 240), 1.5f);
     Pen penLooted(Color(150, 130, 134, 148), 1.2f);
     Pen penExtra(RgbColor(C.colPropExtra, 235), 1.4f);
 
@@ -874,8 +880,11 @@ inline void DrawPropESP(Graphics& g, int w, int h, const ue5::CamView& cam) {
             if (C.espPropHideLoot && s.bLooted) continue;
             if (C.espPropWallOnly && !s.bWallCache) continue;
         }
-        if (s.kind == PSK_GEN      && !C.espPropGen)      continue;
-        if (s.kind == PSK_AIRCRATE && !C.espPropAirCrate) continue;
+        if (s.kind == PSK_AMMO       && !C.espPropAmmo)       continue;
+        if (s.kind == PSK_TONIC      && !C.espPropTonic)      continue;
+        if (s.kind == PSK_SUPPLYDROP && !C.espPropSupplyDrop) continue;
+        if (s.kind == PSK_GEN        && !C.espPropGen)        continue;
+        if (s.kind == PSK_AIRCRATE   && !C.espPropAirCrate)   continue;
 
         float sx = 0.f, sy = 0.f;
         if (!ue5::ProjectW2S(cam, s.pos, sx, sy)) continue;
@@ -895,6 +904,22 @@ inline void DrawPropESP(Graphics& g, int w, int h, const ue5::CamView& cam) {
                 ? T(L"墙面暗格", L"牆面暗格", L"Wall Stash")
                 : T(L"暗格",     L"暗格",     L"Hidden Stash");
             if (s.bLooted) label += T(L" [已开]", L" [已開]", L" [Looted]");
+        } else if (s.kind == PSK_AMMO) {
+            colBr = &brAmmo; rimPen = &penAmmo;
+            if (s.subKind == 0)      label = T(L"弹药补给站", L"彈藥補給站", L"Ammo Station");
+            else if (s.subKind == 1) label = T(L"战地弹药箱", L"戰地彈藥箱", L"Field Ammo");
+            else if (s.subKind == 3) label = T(L"手雷补给箱", L"手雷補給箱", L"Grenade Cache");
+            else                     label = T(L"弹药储备箱", L"彈藥儲備箱", L"Ammo Cache");
+        } else if (s.kind == PSK_TONIC) {
+            colBr = &brTonic; rimPen = &penTonic;
+            label = T(L"药剂饮料站", L"藥劑飲料站", L"Tonic Station");
+        } else if (s.kind == PSK_SUPPLYDROP) {
+            colBr = &brDrop; rimPen = &penDrop;
+            static const wchar_t* kDropSC[7] = { L"补给:弹药", L"补给:生命", L"补给:手雷", L"补给:点数", L"补给:双倍点数", L"补给:核弹清屏", L"补给:物资" };
+            static const wchar_t* kDropTC[7] = { L"補給:彈藥", L"補給:生命", L"補給:手雷", L"補給:點數", L"補給:雙倍點數", L"補給:核彈清屏", L"補給:物資" };
+            static const wchar_t* kDropEN[7] = { L"Drop:Ammo", L"Drop:Health", L"Drop:Grenade", L"Drop:Points", L"Drop:Double", L"Drop:Nuke", L"Drop:Supply" };
+            if (s.subKind < 7) label = T(kDropSC[s.subKind], kDropTC[s.subKind], kDropEN[s.subKind]);
+            else label = T(L"战地补给", L"戰地補給", L"Supply Drop");
         } else if (s.kind == PSK_GEN) {
             label = T(L"发电机", L"發電機", L"Generator");
         } else {

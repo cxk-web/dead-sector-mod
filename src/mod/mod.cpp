@@ -224,7 +224,7 @@ static void DrawMenu(Graphics& g, int w, int h, bool forDragCache = false) {
         liveEnemyCnt = (int)g_enemySnap.size();
     }
     wchar_t vbuf[64];
-    swprintf(vbuf, 64, T(L"v1.9.0 UE5  |  目标 %d", L"v1.9.0 UE5  |  目標 %d", L"v1.9.0 UE5  |  Targets %d"), liveEnemyCnt);
+    swprintf(vbuf, 64, T(L"v1.9.1 UE5  |  目标 %d", L"v1.9.1 UE5  |  目標 %d", L"v1.9.1 UE5  |  Targets %d"), liveEnemyCnt);
     Text(g, vbuf, RectF(x + mw - 256, y + 6, 232, 50), DimC(), g_fontSB, false, true);
 
     // Header drag trigger (explicitly excluding GitHub/Bug buttons & language capsule)
@@ -572,6 +572,7 @@ static DWORD WINAPI WorkerThread(LPVOID) {
     // 5) ZPlayerState::SetHealth01 (Catches ALL direct Boss/Hazard HP drops for Custom Max HP & God Mode!)
     // 6) ZCharacterMovementComponent::GetMaxSpeed (True Walk/Sprint/Crouch/Fly speed multiplier)
     // 7) ZEnemyBodyVoxel::ApplyHit (True Enemy HP Multiplier & One-Hit Kill across Body HP + Part HP + Voxel Carving)
+    g_mtAimTickFn = &TickAimAssistMT;
     bool tickOk  = InstallGameTickHook();
     bool pcOk    = InstallPCTickHook();
     bool fireOk  = InstallFireOneShotHook();
@@ -579,8 +580,9 @@ static DWORD WINAPI WorkerThread(LPVOID) {
     bool hp01Ok  = InstallPSSetHealth01Hook();
     bool speedOk = InstallMoveMaxSpeedHook();
     bool bodyOk  = InstallBodyApplyHitHook();
-    LogMsg("Hooks installed: ZCharTick=%d PCTick=%d FireOneShot=%d PSApplyDmg=%d PSSetHp01=%d MoveMaxSpd=%d BodyHit=%d",
-           tickOk ? 1 : 0, pcOk ? 1 : 0, fireOk ? 1 : 0, dmgOk ? 1 : 0, hp01Ok ? 1 : 0, speedOk ? 1 : 0, bodyOk ? 1 : 0);
+    bool cheatOk = InstallCheatGuardHook();
+    LogMsg("Hooks installed: ZCharTick=%d PCTick=%d FireOneShot=%d PSApplyDmg=%d PSSetHp01=%d MoveMaxSpd=%d BodyHit=%d CheatGuard=%d",
+           tickOk ? 1 : 0, pcOk ? 1 : 0, fireOk ? 1 : 0, dmgOk ? 1 : 0, hp01Ok ? 1 : 0, speedOk ? 1 : 0, bodyOk ? 1 : 0, cheatOk ? 1 : 0);
 
     ULONGLONG lastScanEnemy = 0, lastScanStatic = 0, lastRender = 0, lastCombat = 0, lastStatLog = 0;
     while (g_running) {
@@ -767,6 +769,7 @@ static DWORD WINAPI WorkerThread(LPVOID) {
 
     // ---- Ordered Safe Unload Sequence ----
     // 1) Disable all active toggles & wait for Game Thread restoration
+    g_mtAimTickFn = nullptr;
     C.espEnemy = C.espWeapon = C.espProp = C.espOffscreen = C.espCrosshair = C.espTeammate = C.aimEnabled = C.btEnabled = false;
     C.godMode = C.skillNoCooldown = C.infStamina = C.infGrenades = C.infMag = C.infReserve = C.noRecoil = C.noSpread = false;
     C.wepFullAuto = C.wepNoFalloff = C.wepInstantBall = C.wepFreeShop = false;
@@ -786,6 +789,7 @@ static DWORD WINAPI WorkerThread(LPVOID) {
     ue5::RemoveInlineHook(g_psSetHealth01Hook);
     ue5::RemoveInlineHook(g_moveMaxSpeedHook);
     ue5::RemoveInlineHook(g_bodyApplyHitHook);
+    ue5::RemoveInlineHook(g_cheatGuardHook);
     ue5::WaitInlineHookIdle(g_charTickHook, 1500);
     ue5::WaitInlineHookIdle(g_pcTickHook, 1500);
     ue5::WaitInlineHookIdle(g_fireOneShotHook, 1500);
@@ -793,6 +797,7 @@ static DWORD WINAPI WorkerThread(LPVOID) {
     ue5::WaitInlineHookIdle(g_psSetHealth01Hook, 1500);
     ue5::WaitInlineHookIdle(g_moveMaxSpeedHook, 1500);
     ue5::WaitInlineHookIdle(g_bodyApplyHitHook, 1500);
+    ue5::WaitInlineHookIdle(g_cheatGuardHook, 1500);
     Sleep(60);
     ue5::FreeInlineHook(g_charTickHook);
     ue5::FreeInlineHook(g_pcTickHook);
@@ -801,6 +806,7 @@ static DWORD WINAPI WorkerThread(LPVOID) {
     ue5::FreeInlineHook(g_psSetHealth01Hook);
     ue5::FreeInlineHook(g_moveMaxSpeedHook);
     ue5::FreeInlineHook(g_bodyApplyHitHook);
+    ue5::FreeInlineHook(g_cheatGuardHook);
 
     // 3) Destroy overlay & GDI+
     if (g_ov) { DestroyWindow(g_ov); g_ov = nullptr; }
